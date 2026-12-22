@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; font-src 'self'; manifest-src 'self'; worker-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; connect-src 'self' https://script.google.com https://script.googleusercontent.com; base-uri 'none'; form-action 'none'">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>読み方を確かめるページ（試作）</title>
+<link rel="manifest" href="../manifest.webmanifest">
+<link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+<link rel="icon" type="image/png" href="../icons/icon-192.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#ffffff">
+<link rel="stylesheet" href="book.css">
+<link rel="stylesheet" href="proto.css">
+<script type="module" src="proto.js"></script>
+</head>
+<body>
+<main>
+  <a class="back" href="../">入口へ戻る</a>
+  <h1>読み方を確かめるページ（試作）</h1>
+  <p>上から順に押して確かめてください。それぞれの下で感想を選び、最後の「結果」で「結果を送る」を押すか、コピーして返してください。</p>
+  <noscript><p>このページはプログラム（JavaScript）を使います。ブラウザの設定で使えるようにしてください。</p></noscript>
+  <p id="load-message" class="warn">準備しています…（この表示が消えないときは、ブラウザが古い可能性があります）</p>
+
+  <section class="item" data-key="device" data-name="端末の情報">
+    <h2><button type="button" aria-expanded="false"><span class="big-label">この端末の情報</span><span class="big-sub">ブラウザの版や画面の大きさ</span></button></h2>
+    <div class="body" hidden>
+      <dl id="device"></dl>
+    </div>
+  </section>
+
+  <section class="item" data-key="math" data-name="数式の見本">
+    <h2><button type="button" aria-expanded="false"><span class="big-label">数式の見本</span><span class="big-sub">数式が正しい形で出るか</span></button></h2>
+    <div class="body" hidden>
+      <p>5つの数式を、2通りの字で並べています。形がくずれていないか、記号が欠けていないかを見てください。</p>
+      <div id="math"></div>
+    </div>
+  </section>
+
+  <section class="item" data-key="font" data-name="フォントの見本">
+    <h2><button type="button" aria-expanded="false"><span class="big-label">書体（フォント）の見本</span><span class="big-sub">どの字が読みやすいか</span></button></h2>
+    <div class="body" hidden>
+      <p>同じ文章を5つの書体で並べています。読みやすいものをひとことに書いてください。</p>
+      <div id="fonts"></div>
+    </div>
+  </section>
+
+  <section class="item" data-key="read" data-name="本を読む">
+    <h2><button type="button" aria-expanded="false"><span class="big-label">本を読む</span><span class="big-sub">ページの送り心地と見え方</span></button></h2>
+    <div class="body" hidden>
+      <p>開いた画面では、右側を押すと次へ、左側を押すと前へ進みます。指でなぞっても、矢印キーでも送れます。</p>
+      <p class="buttons">
+        <button type="button" id="open-sample">見本の本を開く</button>
+        <button type="button" id="open-file-button">この端末の本（EPUB）を選ぶ</button>
+      </p>
+      <input type="file" id="open-file" accept=".epub,application/epub+zip" hidden>
+      <p class="small">選んだ本は、この端末の中で開くだけで、どこにも送りません。</p>
+      <p id="open-busy" role="status"></p>
+      <p id="open-message" class="warn" role="alert"></p>
+    </div>
+  </section>
+
+  <section class="item" data-key="selfcheck" data-name="自動で調べる">
+    <h2><button type="button" aria-expanded="false"><span class="big-label">自動で調べる</span><span class="big-sub">行の欠けや速さを、この端末が自分で数える</span></button></h2>
+    <div class="body" hidden>
+      <p>本を最初から最後まで自動でめくって、欠けている行などを数え、速さを測ります。数分かかることがあります。画面はそのままにしてください。</p>
+      <p class="buttons">
+        <button type="button" id="run-sample">見本の本を調べる</button>
+        <button type="button" id="run-last" disabled>さっき開いた本を調べる</button>
+      </p>
+      <p class="small">「さっき開いた本」は、上の「本を読む」で端末の本を開いた後に押せます（いちばん大きい章だけを調べます）。結果に本の文章は入りません。</p>
+      <p class="small">「方式B」「方式A」はページの送り方の名前です。Bが本命です。</p>
+      <p id="check-message" class="warn" role="alert"></p>
+      <ul id="check-result"></ul>
+    </div>
+  </section>
+
+  <section class="item" data-key="keys" data-name="ボタンの確認">
+    <h2><button type="button" aria-expanded="false"><span class="big-label">本体のボタンの確認</span><span class="big-sub">ボタンや指の動きが、どう伝わるか</span></button></h2>
+    <div class="body" hidden>
+      <p>始めたら、端末の横のボタンやキーを押したり、指でなぞったりしてください。伝わったものが画面に出ます。何も出ないボタンは、このページに届いていません。</p>
+      <p class="buttons"><button type="button" id="key-start">確認を始める</button></p>
+    </div>
+  </section>
+
+  <section class="item" data-key="relay" data-name="本棚から受け取る">
+    <h2><button type="button" aria-expanded="false"><span class="big-label">本棚から受け取る</span><span class="big-sub">端末の登録と、本の受け取り</span></button></h2>
+    <div class="body" hidden>
+      <p id="relay-unready" class="warn" hidden>まだ準備中です</p>
+      <p id="relay-offline" class="warn" role="status" hidden>いまは通信がありません</p>
+      <div id="relay-online" hidden>
+        <div id="register-form">
+          <p>自宅の PC で出した「登録コード」を入れて、「登録する」を押してください。</p>
+          <p id="ipad-first" class="warn" hidden>iPad・iPhone では、先にホーム画面に追加して、そのアイコンから開いてから登録してください。<a class="back" href="../">入口の案内を見る</a></p>
+          <p class="field"><label for="code">登録コード</label><input id="code" type="text" maxlength="20" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></p>
+          <p class="field"><label for="device-name">この端末の名前</label><input id="device-name" type="text" maxlength="30" autocomplete="off"></p>
+          <p class="buttons"><button type="button" id="register">登録する</button></p>
+        </div>
+        <div id="registered" hidden>
+          <p id="registered-name"></p>
+          <p class="buttons">
+            <button type="button" id="list-books" data-lock>一覧を見る</button>
+            <button type="button" id="unregister" data-lock>登録をやり直す</button>
+          </p>
+        </div>
+      </div>
+      <p id="persist-message" class="small"></p>
+      <p id="relay-status" role="status"></p>
+      <p id="relay-error" class="warn" role="alert"></p>
+      <div id="shelf-list"></div>
+    </div>
+  </section>
+
+  <section class="item" data-key="store" data-name="端末に残した本">
+    <h2><button type="button" aria-expanded="false"><span class="big-label">端末に残した本</span><span class="big-sub">通信なしで開けるか、消せるか</span></button></h2>
+    <div class="body" hidden>
+      <p id="store-error" class="warn" role="alert"></p>
+      <div id="saved-list"></div>
+      <p id="store-status" role="status"></p>
+      <p id="store-usage" class="small"></p>
+      <h3>通信なしで読めるかの確かめ方</h3>
+      <ol id="offline-steps">
+        <li>端末を機内モードにします。</li>
+        <li>このアプリ（ブラウザ）を閉じます。</li>
+        <li>もう一度開きます。</li>
+        <li>この「端末に残した本」で、本の「開く」を押します。</li>
+      </ol>
+      <p class="small">通信なしで開けたら、自動で結果に記録します。終わったら機内モードを戻してください。</p>
+      <p id="offline-opened" class="warn" role="status"></p>
+    </div>
+  </section>
+
+  <section class="item" data-key="result">
+    <h2><button type="button" aria-expanded="false"><span class="big-label">結果</span><span class="big-sub">まとめた文字を送るか、コピーして返す</span></button></h2>
+    <div class="body" hidden>
+      <p id="kept-message" class="warn" hidden>このブラウザでは、書いたものが残りません。ページを閉じる前にコピーしてください。</p>
+      <p class="buttons">
+        <button type="button" id="send" hidden>結果を送る</button>
+        <button type="button" id="copy">コピー</button>
+      </p>
+      <p id="send-status" role="status"></p>
+      <p id="copy-status" role="status"></p>
+      <textarea id="report-text" readonly rows="18" aria-label="結果の文字"></textarea>
+      <p class="buttons"><button type="button" id="clear">書いたものと結果を消す</button></p>
+    </div>
+  </section>
+</main>
+</body>
+</html>

@@ -2,12 +2,30 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; font-src 'self'; manifest-src 'self'; worker-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; connect-src 'self' https://script.google.com https://script.googleusercontent.com; base-uri 'none'; form-action 'none'">
 <meta name="robots" content="noindex">
-<title>準備中</title>
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>本棚</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#ffffff">
+<link rel="stylesheet" href="proto/proto.css">
+<link rel="stylesheet" href="css/home.css">
+<script type="module" src="js/home.js"></script>
 </head>
 <body>
-<p>準備中です。</p>
-<p><a href="proto/">試作ページを開く</a></p>
+<main>
+  <h1>本棚（準備中）</h1>
+  <noscript><p>このページはプログラム（JavaScript）を使います。ブラウザの設定で使えるようにしてください。</p></noscript>
+  <p id="load-message">読み込んでいます…（この表示が消えないときは、ブラウザが古い可能性があります）</p>
+  <section id="guide" class="guide" hidden></section>
+  <p><a id="open-proto" class="big-link" href="proto/">試作ページを開く</a></p>
+  <p id="offline-status" role="status" data-state="waiting">ネットなしで開く準備：準備中です…</p>
+</main>
 </body>
 </html>

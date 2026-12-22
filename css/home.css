@@ -1,0 +1,6 @@
+/* 入口だけの見た目。字や色は proto.css にそろえる */
+.guide { border: 2px solid #000; border-radius: 6px; padding: 0 14px; margin: 16px 0; }
+.guide h2 { font-size: 1.15em; line-height: 1.4; }
+.guide li { margin: 8px 0; }
+.big-link { display: flex; align-items: center; justify-content: center; min-height: 72px; margin: 16px 0; padding: 8px 14px; border: 2px solid #000; border-radius: 6px; color: #000; font-size: 1.2em; font-weight: bold; text-decoration: none; text-align: center; }
+#offline-status { font-weight: bold; }
