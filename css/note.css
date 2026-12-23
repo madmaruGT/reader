@@ -1,0 +1,21 @@
+/* 原文などの小窓（js/note.js）の見た目。画面の枠と共通の部品（rd-panel・rd-sheet・rd-btn）は reader.css。 */
+
+.rd-note { position: absolute; z-index: 6; display: flex; flex-direction: column; padding: 12px 18px; border: 2px solid var(--rule); border-radius: 4px; background: #fff; color: #000; }
+/* 押した印を指す、とがった所 */
+.rd-note-tail { position: absolute; top: -9px; width: 14px; height: 14px; background: #fff; border-left: 2px solid var(--rule); border-top: 2px solid var(--rule); transform: rotate(45deg); }
+.rd-note-tail.rd-up { top: auto; bottom: -9px; transform: rotate(225deg); }
+.rd-note-scroll { flex: 1 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-x pan-y pinch-zoom; }
+.rd-note .book-content { display: flow-root; font-size: calc(var(--size, 24px) * 0.9); line-height: 1.6; padding-bottom: 3px; }
+.rd-note .book-content > :first-child { margin-top: 0; }
+.rd-note .book-content > :last-child { margin-bottom: 0; }
+.rd-note-more { display: flex; flex: none; justify-content: flex-end; gap: 8px; padding-top: 6px; }
+.rd-note-more .rd-btn { padding: 0 10px; }
+.rd-note-more [data-act="note-back"] { margin-right: auto; }
+
+/* 押した印は白黒を反転する */
+.rd-root .book-content a.rd-pressed { background: #000; color: #fff; }
+/* ⓘ は小さいので、まわりの 48px でも押せるようにする */
+.rd-view .book-content a.orig-ref[data-link] { position: relative; }
+.rd-view .book-content a.orig-ref[data-link]::after { content: ""; position: absolute; left: 50%; top: 50%; width: 48px; height: 48px; margin: -24px 0 0 -24px; }
+/* 横に動く入れ物（表・式のある段落）の中では広げない（はみ出した分だけ、横に動くようになってしまう） */
+.rd-view .book-content :is(table, div.eq, .hscroll-inline, p:has(> math[display="block"])) a.orig-ref[data-link]::after { content: none; }

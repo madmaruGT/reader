@@ -1,7 +1,9 @@
-// ホーム画面とネットなしの土台。使うのは入口（index.html）と試作ページ。
+// ホーム画面とネットなしの土台。使うのは入口（app.js）と本棚。
 //   isStandalone()  ホーム画面のアイコンから開いているか
 //   deviceKind()    'ipad' | 'iphone' | 'android' | 'pc'
 //   startOffline()  sw.js を登録し、全部そろうまで待つ → { ready, files, reason }
+//   watchUpdates(onReady)   新しい版がそろったら（開き直すと使える状態になったら）onReady() を呼ぶ
+//   applyUpdate()           そろっている新しい版に入れ替える → 入れ替わったら true（呼んだ側で読み込み直す）
 //   isOnline()      いま通信があるか（true / false）
 
 const APP = new URL('../', import.meta.url);
@@ -40,22 +42,6 @@ function settled(worker) {
   });
 }
 
-// 新しい版が無いかを確かめ、あれば入れ替わるまで待つ → 失敗したら false
-async function bringUpToDate(registration) {
-  let incoming = null;
-  const found = () => { incoming = registration.installing; };
-  registration.addEventListener('updatefound', found);
-  if (navigator.onLine !== false) {
-    let timer;
-    // 通信が無ければすぐ失敗して次へ。返事が遅いときは5秒で見切る
-    await Promise.race([registration.update().catch(() => {}), new Promise((done) => { timer = setTimeout(done, 5000); })]);
-    clearTimeout(timer);
-  }
-  registration.removeEventListener('updatefound', found);
-  incoming ??= registration.installing ?? registration.waiting;
-  return !incoming || (await settled(incoming)) === 'activated';
-}
-
 export async function startOffline() {
   let timer;
   const tooLong = new Promise((done) => {
@@ -88,9 +74,9 @@ async function prepare() {
       registration = await sw.register(new URL('sw.js', APP), { scope: APP.pathname, updateViaCache: 'none' });
       const worker = registration.installing ?? registration.waiting ?? registration.active;
       if (!worker || (await settled(worker)) === 'redundant') return couldNot();
-      // 端末に「保存を勝手に消さないで」と頼むのは、登録のとき（次の作業）に入れる
-    } else if (!(await bringUpToDate(registration)) || reason) {
-      return couldNot();
+    } else {
+      // 新しい版が無いかは裏で確かめる（待たない。そろったら watchUpdates が知らせる）
+      registration.update().catch(() => {});
     }
     return await ask(registration.active ?? (await sw.ready).active);
   } catch {
@@ -98,6 +84,44 @@ async function prepare() {
   } finally {
     sw.removeEventListener('message', listen);
   }
+}
+
+export async function watchUpdates(onReady) {
+  const sw = navigator.serviceWorker;
+  if (!sw) return;
+  const registration = await sw.getRegistration(APP);
+  if (!registration) return;
+  const watch = (worker) => {
+    if (!worker) return;
+    const look = () => {
+      // 最初の1回（前の版が無い）は、知らせない
+      if (worker.state === 'installed' && sw.controller) onReady();
+    };
+    worker.addEventListener('statechange', look);
+    look();
+  };
+  registration.addEventListener('updatefound', () => watch(registration.installing));
+  watch(registration.installing);
+  watch(registration.waiting);
+  // ホーム画面のアプリは、閉じずに戻ってくることが多いので、そのたびに確かめる
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') registration.update().catch(() => {});
+  });
+}
+
+export async function applyUpdate() {
+  const sw = navigator.serviceWorker;
+  const worker = (await sw?.getRegistration(APP))?.waiting;
+  if (!worker) return false;
+  let timer;
+  const changed = new Promise((done) => {
+    sw.addEventListener('controllerchange', () => done(true), { once: true });
+    timer = setTimeout(done, 5000, false);
+  });
+  worker.postMessage({ type: 'activate' });
+  const ok = await changed;
+  clearTimeout(timer);
+  return ok;
 }
 
 export async function isOnline() {

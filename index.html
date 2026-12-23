@@ -5,7 +5,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; font-src 'self'; manifest-src 'self'; worker-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; connect-src 'self' https://script.google.com https://script.googleusercontent.com; base-uri 'none'; form-action 'none'">
 <meta name="robots" content="noindex">
 <meta name="referrer" content="no-referrer">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light">
 <title>本棚</title>
 <link rel="manifest" href="manifest.webmanifest">
@@ -14,18 +14,23 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#ffffff">
-<link rel="stylesheet" href="proto/proto.css">
-<link rel="stylesheet" href="css/home.css">
-<script type="module" src="js/home.js"></script>
+<link rel="stylesheet" href="css/shelf.css">
+<link rel="stylesheet" href="css/book.css">
+<link rel="stylesheet" href="css/reader.css">
+<link rel="stylesheet" href="css/toc.css">
+<link rel="stylesheet" href="css/note.css">
+<link rel="stylesheet" href="css/settings.css">
+<link rel="stylesheet" href="css/find.css">
+<link rel="stylesheet" href="css/app.css">
+<script type="module" src="js/app.js"></script>
 </head>
 <body>
-<main>
-  <h1>本棚（準備中）</h1>
-  <noscript><p>このページはプログラム（JavaScript）を使います。ブラウザの設定で使えるようにしてください。</p></noscript>
-  <p id="load-message">読み込んでいます…（この表示が消えないときは、ブラウザが古い可能性があります）</p>
-  <section id="guide" class="guide" hidden></section>
-  <p><a id="open-proto" class="big-link" href="proto/">試作ページを開く</a></p>
-  <p id="offline-status" role="status" data-state="waiting">ネットなしで開く準備：準備中です…</p>
-</main>
+<div id="boot">
+  <noscript><p>このアプリはプログラム（JavaScript）を使います。ブラウザの設定で使えるようにしてください。</p></noscript>
+  <p id="boot-message">読み込んでいます…<br>この表示が消えないときは、通信できる所で「開き直す」を押してください。</p>
+  <p><a id="boot-retry" href="./">開き直す</a></p>
+</div>
+<div id="app"></div>
+<div id="update-bar" role="status" hidden></div>
 </body>
 </html>

@@ -1,0 +1,84 @@
+/* 登録と本棚の画面。白と黒。動き・影・半透明なし。版の色だけ例外 */
+html { overflow-anchor: none; }
+html, body { margin: 0; padding: 0; background: #fff; color: #000; font-family: sans-serif; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+.shelf-app { --line: #000; --sub: #000; font-size: 17px; line-height: 1.5; }
+.shelf-app.ipad { --line: #bbb; --sub: #555; }
+.shelf-app * { box-sizing: border-box; box-shadow: none; text-shadow: none; animation: none; transition: none; scroll-behavior: auto; }
+.shelf-app .btn { display: inline-flex; align-items: center; justify-content: center; min-height: 48px; min-width: 48px; padding: 4px 14px; border: 1px solid var(--line); border-radius: 3px; background: #fff; color: #000; font: 17px/1.3 sans-serif; text-align: center; cursor: pointer; }
+.shelf-app .btn:disabled { border-style: dashed; color: #555; cursor: default; }
+.shelf-app h1 { margin: 0; font-size: 22px; line-height: 48px; }
+.shelf-app h2 { margin: 0; font-size: 19px; line-height: 1.4; overflow-wrap: anywhere; }
+.shelf-app p { margin: 0; }
+.shelf-app input, .shelf-app select { min-height: 48px; border: 1px solid var(--line); border-radius: 3px; background: #fff; color: #000; font: 17px sans-serif; }
+
+/* 画面の角と下の横棒を避ける */
+.shelf-app .sh-shelf, .shelf-app .sh-register {
+  padding: max(12px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(40px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+}
+
+/* ---------------------------------------------------------------- 上 */
+.shelf-app .sh-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.shelf-app .sh-head h1 { margin-right: 8px; }
+.shelf-app .sh-search { flex: 1 1 200px; min-width: 0; padding: 0 12px; }
+.shelf-app .sh-search::placeholder { color: #555; opacity: 1; }
+.shelf-app .sh-sort { padding: 0 8px; }
+.shelf-app .sh-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; padding-bottom: 10px; border-bottom: 2px solid var(--line); }
+.shelf-app .sh-tabs .btn[aria-pressed="true"] { background: #000; border-color: #000; color: #fff; }
+.shelf-app .sh-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 12px; padding: 8px 12px; border: 2px solid #000; border-radius: 3px; }
+.shelf-app .sh-empty { margin-top: 24px; }
+
+/* ---------------------------------------------------------------- 本の並び */
+.shelf-app .sh-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 16px; margin-top: 18px; }
+@media (min-width: 600px) { .shelf-app .sh-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 28px 22px; } }
+@media (min-width: 1100px) { .shelf-app .sh-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+@media (min-width: 1280px) { .shelf-app .sh-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+@media (min-width: 1600px) { .shelf-app .sh-grid { grid-template-columns: repeat(8, minmax(0, 1fr)); } }
+.shelf-app .sh-card { display: flex; flex-direction: column; min-width: 0; }
+.shelf-app .sh-open { display: flex; flex-direction: column; align-items: stretch; width: 100%; min-width: 0; padding: 0; border: 0; background: #fff; color: #000; font-family: sans-serif; text-align: left; cursor: pointer; }
+.shelf-app .sh-cover { display: block; position: relative; width: 100%; aspect-ratio: 2 / 3; overflow: hidden; border: 1px solid var(--line); background: #fff; }
+.shelf-app .sh-cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.shelf-app .sh-bare { --ver: #000; }
+.shelf-app .sh-bare::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 10px; background: var(--ver); }
+.shelf-app .sh-cover-title { position: absolute; top: 12px; left: 10px; right: 10px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; line-clamp: 6; overflow: hidden; overflow-wrap: anywhere; font-size: 19px; line-height: 1.45; }
+.shelf-app .sh-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; margin-top: 8px; font-size: 16px; line-height: 1.4; font-weight: bold; }
+.shelf-app .sh-by { display: block; min-height: 1.5em; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--sub); font-size: 14px; }
+.shelf-app .sh-foot { display: flex; align-items: flex-end; gap: 4px; margin-top: auto; }
+.shelf-app .sh-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 14px; }
+.shelf-app .sh-badges { display: flex; flex-wrap: wrap; gap: 4px; }
+.shelf-app .sh-badge { padding: 0 5px; border: 1px solid var(--ver); border-radius: 3px; color: var(--ver); font-size: 13px; line-height: 1.6; white-space: nowrap; }
+.shelf-app .sh-percent:empty { display: none; }
+.shelf-app .sh-more { flex: none; width: 48px; height: 48px; padding: 0; font-size: 28px; font-weight: bold; }
+.shelf-app .ja { --ver: rgb(24, 76, 168); }
+.shelf-app .enja { --ver: rgb(108, 38, 140); }
+.shelf-app .en { --ver: rgb(20, 120, 64); }
+
+/* ---------------------------------------------------------------- 小窓（後ろは暗くしない） */
+.shelf-app .sh-veil { position: fixed; inset: 0; z-index: 10; display: flex; overflow: auto; overscroll-behavior: contain; padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
+.shelf-app .sh-panel { display: flex; flex-direction: column; gap: 12px; width: min(440px, 100%); margin: auto; padding: 18px; border: 2px solid #000; border-radius: 6px; background: #fff; }
+.shelf-app .sh-wide { background: #fff; }
+.shelf-app .sh-wide .sh-panel { width: min(640px, 100%); margin: 0 auto auto; border: 0; padding: 8px 4px; gap: 16px; }
+.shelf-app .sh-panel h2 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; flex: none; }
+.shelf-app .sh-label { display: block; }
+.shelf-app .sh-vers { display: flex; flex-wrap: wrap; gap: 8px; }
+.shelf-app .sh-ver { flex: 1 1 auto; border: 2px solid var(--ver, #000); }
+.shelf-app .sh-twice { display: flex; flex-direction: column; gap: 6px; }
+.shelf-app .sh-warn:empty { display: none; }
+.shelf-app .sh-warn { font-weight: bold; }
+.shelf-app .sh-armed { background: #000; border-color: #000; color: #fff; }
+.shelf-app .sh-progress { font-size: 19px; min-height: 1.5em; }
+.shelf-app .sh-quota { display: block; font-size: 15px; }
+.shelf-app .sh-link { display: flex; align-items: center; min-height: 48px; color: #000; }
+
+/* ---------------------------------------------------------------- 登録 */
+.shelf-app .sh-register { display: flex; flex-direction: column; gap: 16px; max-width: 640px; margin: 0 auto; }
+.shelf-app .sh-register form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
+.shelf-app .sh-register .sh-label { flex: 1 1 220px; }
+.shelf-app .sh-code { display: block; width: 100%; min-height: 56px; padding: 0 12px; font: 24px/1.3 monospace; letter-spacing: 0.1em; text-transform: uppercase; }
+.shelf-app .sh-code::placeholder { color: #555; opacity: 1; }
+.shelf-app .sh-register .sh-primary { min-height: 56px; padding: 4px 24px; border: 2px solid #000; font-weight: bold; }
+.shelf-app .sh-register .btn { align-self: flex-start; }
+.shelf-app .sh-status:empty, .shelf-app .sh-error:empty { display: none; }
+.shelf-app .sh-error { font-weight: bold; }
+.shelf-app .sh-guide { padding: 14px 16px; border: 2px solid #000; border-radius: 6px; }
+.shelf-app .sh-guide li { margin: 6px 0; }
+.shelf-app .sh-guide p { margin-top: 8px; }

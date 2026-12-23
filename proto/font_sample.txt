@@ -1,6 +1,0 @@
-雨のあとの庭では、葉の先に丸い水の粒が残っていた。
-観測した値は 12.5 mm（前日より 3.0 mm 多い）で、「平均」との差は ±0.8 だった。
-式 y = a × x + b を使うと、次の日の量をおおよそ見積もれる――ただし、外れることもある。
-記号の例：①②③、〜、・、…、→、≤ ≥ ≠ ∑ ∫ √ α β μ σ ²・³、％、￥。
-The quick brown fox jumps over the lazy dog; it then rests (for 5 minutes) near the pond.
-Readers can compare "serif" and "sans" letters: 0O1lI, a–z, A–Z, and 1234567890.

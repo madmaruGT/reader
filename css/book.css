@@ -1,0 +1,129 @@
+/* 本の中身の見た目。本の CSS は使わず、ここで決める。
+   使う側は、本の中身を入れる要素に class="book-content" を付ける。
+   変えられるもの：--size（文字の大きさ）・--line（行の間。せまい1.5・ふつう1.65・ひろい1.9）・--font・--font-bold（書体）、
+   class の justify（右端をそろえる。英語の版には効かない）・dark（文字を濃く）・no-ruby（ルビを出さない）。
+   画面の高さ --page-height はページ送りが入れる。 */
+
+@font-face {
+  font-family: "STIX Two Math";
+  src: url("../fonts/STIXTwoMath-Regular.woff2") format("woff2");
+}
+
+.book-content {
+  /* PC の Windows では書体の名前が「NP」1つ（太さで R と B を選ぶ）なので、その名前も並べる */
+  --regular: Verdana, "UD デジタル 教科書体 NP-R", "UD Digi Kyokasho NP-R", "UD デジタル 教科書体 NP", "UD Digi Kyokasho NP", sans-serif;
+  --bold: Verdana, "UD デジタル 教科書体 NP-B", "UD Digi Kyokasho NP-B", "UD デジタル 教科書体 NP", "UD Digi Kyokasho NP", sans-serif;
+  box-sizing: border-box;
+  padding: 0;
+  font-family: var(--font, var(--regular));
+  font-size: var(--size, 24px);
+  line-height: var(--line, 1.65);
+  color: #000;
+  background: #fff;
+  line-break: strict;
+  text-autospace: normal;
+  overflow-wrap: anywhere;
+  font-synthesis-weight: none;
+  -webkit-text-size-adjust: none;
+  text-size-adjust: none;
+}
+.book-content * { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+.book-content h1, .book-content h2, .book-content h3, .book-content h4, .book-content h5, .book-content h6,
+.book-content strong, .book-content b, .book-content th, .book-content tr.hdr td { font-family: var(--font-bold, var(--bold)); font-weight: bold; }
+
+.book-content p { margin: 1em 0; text-align: left; text-indent: 0; }
+@media (min-width: 600px) { .book-content.justify:not([lang|="en"]) p { text-align: justify; } } /* 狭い画面でそろえると、字の間が大きく開く */
+/* 英語は、長い単語を行末で切れるようにする（辞書のあるブラウザだけ） */
+.book-content[lang|="en"] { hyphens: auto; overflow-wrap: break-word; }
+.book-content.dark { -webkit-text-stroke: 0.025em currentColor; }
+
+.book-content ul, .book-content ol { padding-left: 1.6em; }
+.book-content blockquote { margin: 0.8em 0; padding-left: 0.8em; border-left: 3px solid #999; }
+.book-content a { color: inherit; }
+.book-content .keep { white-space: nowrap; }
+.book-content .sx { color: #555; }
+.book-content a.orig-ref { font-size: 0.75em; font-family: sans-serif; text-decoration: none; padding: 0 0.3em; white-space: nowrap; }
+.book-content .book-missing { border: 1px solid #999; padding: 0 0.3em; font-size: 0.85em; }
+.book-content [hidden] { display: none; }
+
+/* ---------------------------------------------------------------- 見出し */
+.book-content h1 { font-size: 1.4em; line-height: 1.5; margin: 0.8em 0; }
+.book-content h2, .book-content h3, .book-content h4, .book-content h5, .book-content h6 { line-height: 1.4; margin-left: 0; margin-right: 0; }
+.book-content h2 { font-size: 1.5em; margin-top: 1.6em; margin-bottom: 1em; }
+.book-content h3 { font-size: 1.25em; margin-top: 1.6em; margin-bottom: 0.7em; }
+.book-content h4, .book-content h5, .book-content h6 { font-size: 1.1em; margin-top: 1.4em; margin-bottom: 0.5em; }
+.book-content .top { margin-top: 0 !important; } /* 画面の先頭の見出し（付けるのはページ送り） */
+/* 番号と題名を分ける（題名の2行目が番号の下に入らない） */
+.book-content .numbered { display: flex; align-items: baseline; column-gap: 0.6em; }
+.book-content .numbered > .num { flex: none; white-space: nowrap; }
+.book-content .numbered > .title { flex: 1 1 auto; min-width: 0; }
+
+/* ---------------------------------------------------------------- 画像と図 */
+.book-content img, .book-content svg {
+  max-width: 100%;
+  max-height: calc(var(--page-height, 100vh) * 0.95);
+  height: auto;
+}
+.book-content svg:has(> image) { height: calc(var(--page-height, 100vh) * 0.95); width: 100%; }
+.book-content figure { margin: 1em 0; text-align: center; }
+.book-content figure p, .book-content p:has(> img) { text-align: center !important; text-indent: 0; }
+.book-content small.caption { display: block; font-size: 0.9em; line-height: 1.5; text-align: left; text-indent: 0; }
+.book-content p:has(> small.caption) { text-align: left !important; }
+
+/* ---------------------------------------------------------------- 数式。別行の数式は、はみ出す分をその部分だけ横に動かす */
+.book-content math { font-family: "STIX Two Math", math; font-size: 1.08em; line-height: normal; }
+.book-content p:has(> math[display="block"]),
+.book-content div.eq > p:first-child {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.3em 0;
+}
+.book-content div.eq { display: flex; align-items: center; margin: 0.8em 0; }
+.book-content div.eq > p { margin: 0; text-indent: 0; }
+.book-content div.eq > p:first-child { flex: 1 1 auto; min-width: 0; text-align: center !important; }
+.book-content div.eq > p:last-child { flex: 0 0 auto; margin-left: 0.8em; white-space: nowrap; font-family: "STIX Two Math", math; font-size: 0.95em; }
+.book-content .hscroll-inline {
+  display: inline-block;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.2em 0;
+  vertical-align: middle;
+}
+
+/* ---------------------------------------------------------------- 表：縦線なし。幅が足りないときはその部分だけ横に動かす */
+.book-content table {
+  display: block;
+  width: fit-content !important;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  border-collapse: collapse;
+  border-top: 2px solid #000;
+  border-bottom: 2px solid #000;
+  margin: 0.8em auto;
+  font-size: 0.9em;
+  line-height: 1.5;
+  overflow-wrap: normal;
+}
+/* 本に指定された列の幅（%）は使わず、中身に合わせる */
+.book-content col { width: auto !important; }
+.book-content th, .book-content td { border: 0; border-bottom: 1px solid #999; padding: 0.2em 0.3em; min-width: 2.5em; text-align: center; }
+.book-content th:first-child, .book-content td:first-child { text-align: left; }
+.book-content tr.hdr-last > * { border-bottom: 1px solid #000; }
+.book-content tr:last-child > * { border-bottom: 0; }
+
+.book-content pre {
+  white-space: pre-wrap;
+  font-size: 0.85em;
+  line-height: 1.5;
+  border: 1px solid #999;
+  padding: 0.5em;
+}
+
+/* ---------------------------------------------------------------- 英語併記（ルビ） */
+/* 読み（英語）が長いルビは、途中で改行すると読みが画面の右にはみ出すので、ひとまとまりのまま次の行へ送る */
+.book-content ruby { ruby-align: center; ruby-position: over; white-space: nowrap; }
+.book-content rt { font-size: 0.45em; line-height: 1; font-family: sans-serif; white-space: nowrap; }
+.book-content.no-ruby rt, .book-content.no-ruby rp { display: none; }
+.book-content.no-ruby ruby { white-space: normal; }

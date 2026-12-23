@@ -1,0 +1,14 @@
+/* 目次（js/toc.js）の見た目。画面の枠と共通の部品（rd-panel・rd-sheet・rd-btn）は reader.css。
+   下の rd-scroll は、一覧を1画面分ずつ送る ▲▼（ui.js の scrollButtons）。探すの画面でも使う。 */
+
+.rd-toc .rd-body { position: relative; margin-top: 8px; border-top: 2px solid var(--rule); }
+.rd-toc-item { display: block; width: 100%; min-height: 48px; margin: 0; padding: 11px 8px; border: 0; border-bottom: 1px solid var(--rule); border-radius: 0; background: #fff; color: #000; font: 18px/1.4 sans-serif; text-align: left; overflow-wrap: anywhere; user-select: none; -webkit-user-select: none; }
+button.rd-toc-item { cursor: pointer; }
+div.rd-toc-item { display: flex; align-items: center; }
+.rd-toc-item[data-depth="1"] { padding-left: calc(8px + 1.5em); }
+.rd-toc-item[data-depth="2"] { padding-left: calc(8px + 3em); }
+.rd-toc-item[aria-current="true"] { background: #000; color: #fff; }
+.rd-toc-none { margin: 24px 8px; font-size: 18px; line-height: 1.7; }
+
+.rd-scroll { display: flex; flex: none; justify-content: flex-end; gap: 16px; padding-top: 8px; }
+.rd-scroll .rd-btn { min-width: 80px; min-height: 56px; font-size: 20px; }

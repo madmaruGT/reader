@@ -1,0 +1,20 @@
+/* 本の中を探す（js/find.js）の見た目。画面の枠と共通の部品（rd-panel・rd-btn）は reader.css、▲▼（rd-scroll）は toc.css。 */
+
+.rd-find .rd-head h2 { display: none; }
+.rd-find .rd-ask { display: flex; flex: 1 1 auto; min-width: 0; gap: 8px; margin: 0; }
+.rd-find input { flex: 1 1 0; width: 0; min-width: 0; min-height: 48px; margin: 0; padding: 0 10px; border: 2px solid #000; border-radius: 3px; background: #fff; color: #000; font: 18px/1.3 sans-serif; -webkit-appearance: none; appearance: none; }
+.rd-find .rd-found { flex: none; min-height: 24px; margin: 6px 0; font-size: 15px; line-height: 24px; }
+.rd-find .rd-body { border-top: 1px solid var(--rule); }
+.rd-find h3 { margin: 14px 0 0; padding: 0 4px 2px; border-bottom: 2px solid #000; font-size: 16px; line-height: 1.5; overflow-wrap: anywhere; }
+.rd-find h3:first-child { margin-top: 6px; }
+.rd-find .rd-hit { display: block; width: 100%; min-height: 48px; padding: 9px 4px; border: 0; border-bottom: 1px solid var(--rule); border-radius: 0; font-size: 17px; line-height: 1.6; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.rd-find .rd-hit b { font-weight: bold; }
+.rd-find .rd-reading { font-size: 14px; }
+
+@media (max-width: 599px) {
+  .rd-find .rd-head, .rd-find .rd-ask { gap: 6px; }
+  .rd-find .rd-head .rd-btn { padding: 0 9px; }
+}
+
+/* 移った先の字の印（白黒を反転） */
+::highlight(found) { background-color: #000; color: #fff; }

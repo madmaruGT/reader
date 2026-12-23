@@ -1,0 +1,18 @@
+/* 文字の設定（js/settings.js）の見た目。画面の枠と共通の部品（rd-panel・rd-sheet・rd-btn）は reader.css。 */
+.rd-settings .st-list { max-width: 44em; margin: 0 auto; }
+.rd-settings .st-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 5px 0; }
+.rd-settings .st-label { flex: 0 0 8em; font-size: 17px; }
+.rd-settings .st-items { display: flex; flex: 1 1 16em; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.rd-settings .st-value { min-width: 2.6em; font-size: 20px; text-align: center; }
+.rd-settings .st-note { margin: 0 0 4px; font-size: 15px; line-height: 1.5; }
+
+/* 幅 600px 未満：見出しはボタンの上の行。右端はそろえないので（book.css）、項目を出さない */
+@media not all and (min-width: 600px) {
+  .rd-settings .st-label { flex-basis: 100%; }
+  .rd-settings .st-items { flex-basis: 100%; }
+  .rd-settings .st-items .rd-btn { padding: 0 10px; }
+  .rd-settings [data-row="justify"] { display: none; }
+}
+
+/* アプリの書体（fonts.js の "App …"）は標準の太さだけなので、太字を合成する（本文は book.css で合成しない） */
+[style*='"App '] .book-content { font-synthesis-weight: auto; }

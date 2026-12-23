@@ -1,6 +1,6 @@
 // EPUB を開く部品。
 //   openEpub(bytes) → Book { title, creators, lang, identifier, spine, toc, coverPath, fontFaces,
-//                            read(path), section(i), close() }
+//                            navPath, read(path), url(path), sizes, section(i), close() }
 // 題名や目次を読むところは画面がなくても動く（自前の小さな XML 読み取り）。section() と埋め込みフォントはブラウザだけ。
 import { unzipSync } from '../vendor/fflate/fflate.js';
 
@@ -60,10 +60,10 @@ const safeDecode = (s) => {
     return s;
   }
 };
-const hasScheme = (url) => /^\s*(?:[A-Za-z][A-Za-z0-9+.-]*:|\/\/)/.test(url);
+export const hasScheme = (url) => /^\s*(?:[A-Za-z][A-Za-z0-9+.-]*:|\/\/)/.test(url);
 
 // base（ファイルの場所）から見た href を、ZIP の中の場所にする
-function resolvePath(base, href) {
+export function resolvePath(base, href) {
   const [raw, anchor = ''] = href.split('#');
   const file = safeDecode(raw.split('?')[0]);
   if (!file) return { path: base, anchor: safeDecode(anchor) };
@@ -75,7 +75,7 @@ function resolvePath(base, href) {
   return { path: parts.join('/'), anchor: safeDecode(anchor) };
 }
 
-function decodeText(bytes) {
+export function decodeText(bytes) {
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes);
   if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder('utf-16be').decode(bytes);
   return new TextDecoder('utf-8').decode(bytes);
@@ -84,10 +84,12 @@ function decodeText(bytes) {
 // ------------------------------------------------------------------ ZIP
 function openZip(bytes) {
   const names = new Map(); // 使う名前 → ZIP の中の名前
+  const sizes = new Map(); // ZIP の中の名前 → 元の大きさ（目録の値）
   try {
     unzipSync(bytes, {
       filter: (f) => {
         names.set(f.name, f.name);
+        sizes.set(f.name, f.originalSize);
         // 文字コードの印が無い ZIP の日本語名は、1文字=1バイトで読まれるので、読み直した名前でも引けるようにする
         if (/[\u0080-\u00ff]/.test(f.name) && !/[^\u0000-\u00ff]/.test(f.name)) {
           try {
@@ -110,7 +112,7 @@ function openZip(bytes) {
       throw new Error(BROKEN);
     }
   };
-  return { has: (p) => names.has(p), read };
+  return { has: (p) => names.has(p), read, size: (p) => sizes.get(names.get(p)) ?? 0 };
 }
 
 // ------------------------------------------------------------------ 本の情報
@@ -165,6 +167,7 @@ function readPackage(zip) {
     identifier: identifier ? squash(textOf(identifier)) : '',
     spine,
     toc,
+    navPath: nav?.path ?? null,
     coverPath: cover && zip.has(cover.path) ? cover.path : null,
     fontFaces,
     types: new Map(items.map((i) => [i.path, i.type])),
@@ -225,7 +228,7 @@ const MEDIA = new Set(['video', 'audio']);
 const URL_ATTRS = new Set(['href', 'src', 'action', 'formaction', 'data', 'poster', 'background', 'from', 'to', 'values']);
 const isScriptUrl = (v) => /^(?:javascript|vbscript|data:text\/html)/i.test(v.replace(/[\u0000-\u0020]+/g, ''));
 
-function parseSection(source) {
+export function parseSection(source) {
   const xml = new DOMParser().parseFromString(source, 'application/xhtml+xml');
   if (!xml.getElementsByTagName('parsererror').length && xml.documentElement) return xml;
   // 壊れた XML は HTML として読む。HTML では <span/> が閉じないので、先に閉じタグを足す
@@ -240,7 +243,7 @@ function placeholder(doc, message) {
   return span;
 }
 
-function sanitize(body, path, blobFor) {
+export function sanitize(body, path, blobFor) {
   const doc = body.ownerDocument;
   const all = [...body.getElementsByTagName('*')];
   for (const el of all) {
@@ -316,6 +319,8 @@ export async function openEpub(bytes) {
   const book = {
     ...info,
     read: (path) => zip.read(path),
+    url: (path) => (closed ? null : blobFor(path)),
+    sizes: info.spine.map((s) => zip.size(s.path)),
     section(i) {
       if (closed) throw new Error('この本はもう閉じています。');
       const entry = info.spine[i];

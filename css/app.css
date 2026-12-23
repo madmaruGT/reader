@@ -1,0 +1,6 @@
+/* 読み込み中の表示と、「アプリが新しくなりました」の帯 */
+#boot { padding: max(24px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right)) 24px max(24px, env(safe-area-inset-left)); font-size: 18px; line-height: 1.7; }
+#boot-retry { display: inline-block; min-width: 48px; line-height: 48px; padding: 0 20px; border: 2px solid #000; border-radius: 4px; color: #000; text-decoration: none; }
+#update-bar { position: sticky; bottom: 0; z-index: 9; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px; padding: 10px max(16px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); border-top: 2px solid #000; background: #fff; font-size: 17px; }
+#update-bar[hidden] { display: none; }
+#update-bar button { min-width: 48px; min-height: 48px; padding: 0 20px; border: 2px solid #000; border-radius: 4px; background: #fff; color: #000; font: inherit; font-weight: bold; cursor: pointer; }
