@@ -2,16 +2,17 @@
 // 変えるとすぐ ctx.setPref で本文に反映する。
 import { el, button, panel } from './ui.js';
 import { describeFonts, fontsLoading, fontsSettled } from './fonts.js';
+import { LINE, lineValue } from './prefs.js';
 
 const MIN = 14;
 const MAX = 40;
 const STEP = 2;
 
-// [設定の名前, 見出し, [[値, ボタンの言葉]]]
+// [設定の名前, 見出し, [[値, ボタンの言葉]]]。行の間だけは「− 数 ＋」の形（値の並びは無い）
 const ROWS = [
   ['jp', '日本語の書体', [['ud', 'UDデジタル教科書体'], ['klee', 'Klee One'], ['biz', 'BIZ UDPゴシック']]],
   ['en', '英字の書体', [['verdana', 'Verdana'], ['dejavu', 'DejaVu Sans']]],
-  ['line', '行の間', [['narrow', 'せまい'], ['normal', 'ふつう'], ['wide', 'ひろい']]],
+  ['line', '行の間'],
   ['justify', '右端', [[true, 'そろえる'], [false, 'そろえない']]], // 英語の版と、狭い画面（settings.css）では出さない
   ['dark', '文字の濃さ', [[false, 'ふつう'], [true, '濃い']]],
   ['ruby', '英語のルビ', [[true, '出す'], [false, '出さない']]],
@@ -42,18 +43,30 @@ export function create(ctx) {
     return b;
   };
 
-  const sizes = row('size', '文字の大きさ');
-  const resize = (step) => choose('size', Math.min(MAX, Math.max(MIN, ctx.prefs.size + step)));
-  const smaller = press(sizes, 'size', -STEP, '−', () => resize(-STEP));
-  const number = el('span', 'st-value');
-  sizes.append(number);
-  const bigger = press(sizes, 'size', STEP, '＋', () => resize(STEP));
-  smaller.setAttribute('aria-label', '文字を小さく');
-  bigger.setAttribute('aria-label', '文字を大きく');
+  // 「− 数 ＋」の行（文字の大きさ・行の間）。next(向き) は、いまの値から1つ動かした値
+  const stepper = (name, label, amount, [less, more], next) => {
+    const items = row(name, label);
+    const make = (sign, text, word) => {
+      const b = press(items, name, sign * amount, text, () => choose(name, next(sign)));
+      b.setAttribute('aria-label', word);
+      return b;
+    };
+    const smaller = make(-1, '−', less);
+    const number = el('span', 'st-value');
+    items.append(number);
+    return { smaller, number, bigger: make(1, '＋', more) };
+  };
+  const size = stepper('size', '文字の大きさ', STEP, ['文字を小さく', '文字を大きく'],
+    (sign) => Math.min(MAX, Math.max(MIN, ctx.prefs.size + sign * STEP)));
+  let line = null;
 
   const choices = [];
   const notes = {};
   for (const [name, label, options] of ROWS) {
+    if (name === 'line') {
+      line = stepper(name, label, LINE.step, ['行の間をせまく', '行の間を広く'], (sign) => lineValue(ctx.prefs.line + sign * LINE.step));
+      continue;
+    }
     const items = row(name, label);
     for (const [value, text] of options) choices.push([press(items, name, value, text, () => choose(name, value)), name, value]);
     if (name === 'jp' || name === 'en') {
@@ -82,9 +95,14 @@ export function create(ctx) {
   }
 
   function render() {
-    number.textContent = String(ctx.prefs.size);
-    smaller.disabled = ctx.prefs.size <= MIN;
-    bigger.disabled = ctx.prefs.size >= MAX;
+    for (const [step, value, min, max, text] of [
+      [size, ctx.prefs.size, MIN, MAX, String(ctx.prefs.size)],
+      [line, ctx.prefs.line, LINE.min, LINE.max, ctx.prefs.line.toFixed(1)],
+    ]) {
+      step.number.textContent = text;
+      step.smaller.disabled = value <= min;
+      step.bigger.disabled = value >= max;
+    }
     for (const [b, name, value] of choices) b.setAttribute('aria-pressed', String(ctx.prefs[name] === value));
   }
 

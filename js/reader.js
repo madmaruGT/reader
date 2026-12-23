@@ -11,7 +11,7 @@
 // ================================================================ 部品を作る人へ（reader.js・prefs.js・ui.js・reader.css は変えなくてよい）
 // ctx（版を切り替えると book・flow・pager・view は入れ替わるので、覚えておかず毎回 ctx から読む）
 //   root      読む画面のいちばん外側。小窓はここに足す（足した所で押しても、ページは送られない）
-//   view      本文の枠（.rd-view）。本文は ctx.pager.content（.book-content）
+//   view      本文の枠（.rd-view）。本文は ctx.pager.content（.book-content）。横向きの2段では右の段（写し）もある（pager.contents・panes）
 //   title, versions, version, book, flow, pager
 //   prefs     いまの設定（読むだけ。変えるときは setPref）
 //   setPref(name, value) → Promise   保存し、見た目に反映し、並べ直す（場所は保つ）
@@ -49,7 +49,6 @@ import { deviceKind } from './pwa.js';
 import { el, button, gauge, hideCutLines } from './ui.js';
 
 const STYLES = ['book', 'reader', 'toc', 'note', 'settings', 'find'];
-const LINES = { narrow: 1.5, normal: 1.65, wide: 1.9 };
 const LABEL = { ja: '日本語', enja: '英語＋訳', en: '英語', '': 'そのまま' };
 const PANELS = { toc: createToc, text: createSettings, find: createFind };
 const NEXT_KEYS = new Set(['ArrowRight', 'ArrowDown', 'PageDown', 'AudioVolumeDown']);
@@ -261,7 +260,7 @@ function createReader({ title = '', versions, version, place = null, onPlace, on
     offerBar.hidden = !offered || !!open || !!note?.isOpen();
     root.classList.toggle('rd-offering', !offerBar.hidden);
     const overlays = ready ? [...root.querySelectorAll('[data-mask]')].filter((e) => e.getClientRects().length) : [];
-    hideCutLines(masks, pager.content, pager.visibleRect(), overlays);
+    hideCutLines(masks, pager.panes(), overlays);
   }
 
   // ------------------------------------------------------------ 下の場所とメニュー
@@ -345,9 +344,9 @@ function createReader({ title = '', versions, version, place = null, onPlace, on
     let to = { ref: target.ref, inside: target.part === -1 ? 0 : target.char / (textLength(flow, target.ref) || 1) };
     if ((to.ref.s - from.ref.s || to.ref.k - from.ref.k || to.inside - from.inside) < 0) [from, to] = [to, from];
     const height = view.clientHeight;
-    // 1画面に入る字の数の見当（英字の幅は、かなや漢字の半分）
+    // 1段に入る字の数の見当（英字の幅は、かなや漢字の半分）。下の total は段の数で、2段なら2段で1画面
     const letter = prefs.size * (pager.content.lang === 'ja' ? 1 : 0.5);
-    const perScreen = Math.max(1, (pager.content.clientWidth / letter) * (height / (prefs.size * LINES[prefs.line])));
+    const perScreen = Math.max(1, (pager.content.clientWidth / letter) * (height / (prefs.size * prefs.line)));
     const screens = (ref) => {
       const box = pager.elementAt(ref)?.getBoundingClientRect();
       if (!box?.height) return flow.section(ref.s).weight(ref.k) / perScreen;
@@ -361,7 +360,7 @@ function createReader({ title = '', versions, version, place = null, onPlace, on
     for (let ref = from.ref; ref; ref = flow.next(ref)) {
       const last = ref.s === to.ref.s && ref.k === to.ref.k;
       total += screens(ref) * ((last ? to.inside : 1) - skipped);
-      if (total > OFFER_SCREENS) return true;
+      if (total > OFFER_SCREENS * pager.columns) return true;
       if (last) return false;
       skipped = 0;
     }
@@ -399,7 +398,7 @@ function createReader({ title = '', versions, version, place = null, onPlace, on
   function style(node, set) {
     const v = node.style;
     v.setProperty('--size', `${prefs.size}px`);
-    v.setProperty('--line', LINES[prefs.line]);
+    v.setProperty('--line', prefs.line);
     v.setProperty('--font', set.font);
     v.setProperty('--font-bold', set.bold);
   }
@@ -417,8 +416,8 @@ function createReader({ title = '', versions, version, place = null, onPlace, on
     stage.append(made.view);
     made.mode = prefs.flow;
     const create = made.mode === 'scroll' ? createScroller : createPager;
-    made.pager = create(made.view, made.flow, { onShow: (now, info) => shown(made.pager, now, info) });
-    classes(made.pager.content, made.book, which);
+    made.pager = create(made.view, made.flow, { spread: true, onShow: (now, info) => shown(made.pager, now, info) });
+    for (const content of made.pager.contents) classes(content, made.book, which);
   }
 
   // 本を読み込んで、画面の枠とページ送りを作る（まだ開かない）
@@ -908,7 +907,7 @@ function createReader({ title = '', versions, version, place = null, onPlace, on
     fonts = next;
     style(root, fonts);
     style(view, fonts);
-    classes(pager.content, book, ver);
+    for (const content of pager.contents) classes(content, book, ver);
     closeNote();
     await pager.relayout();
     mask();

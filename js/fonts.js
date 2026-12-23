@@ -8,6 +8,7 @@
 //   fontsLoading() → boolean：アプリの書体を読み込んでいる間は真
 //   fontsSettled() → Promise：いま読み込んでいる書体が、読めるか失敗するまで待つ
 //   isReal(family) → boolean：端末に本物が入っているか
+//   keepFonts(prefs) → Promise：代わりに使うアプリの書体を、通信なしでも使えるように裏で取っておく
 // Verdana と UDデジタル教科書体は公開が許されないので、アプリには入れない。端末か、本に入ったものだけを使う。
 
 // アプリに入れた書体。端末の同じ名前の書体と混ざらないように、呼び名を変える。要るときだけ読み込む
@@ -43,6 +44,22 @@ export function isReal(family) {
       .every(([ch, w]) => Math.abs(width(`"${family}", ${base}`, ch) - w) < 1)));
   }
   return ['monospace', 'serif'].some((base) => width(`"${family}", ${base}`, 'mWiいう永') !== width(base, 'mWiいう永'));
+}
+
+// 本を端末に保存したときに呼ぶ。取るだけで sw.js が保存する（LAZY）。サービスワーカーが効いていて、未保存のときだけ
+const keeping = new Set();
+export async function keepFonts(prefs) {
+  if (!globalThis.navigator?.serviceWorker?.controller || !globalThis.caches) return;
+  await Promise.all([prefs.jp === 'biz' ? 'biz' : 'klee', 'dejavu'].map(async (key) => {
+    const url = new URL(`../fonts/${APP[key].file}`, import.meta.url).href;
+    if (keeping.has(url)) return;
+    keeping.add(url);
+    try {
+      if (!(await caches.match(url, { ignoreVary: true }))) await (await fetch(url)).arrayBuffer();
+    } catch { /* 取れなければ、使うときにもう一度取る */ } finally {
+      keeping.delete(url);
+    }
+  }));
 }
 
 const WAIT = 6000; // 通信が遅くても本が開けるように、書体を待つのはここまで

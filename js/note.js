@@ -1,5 +1,6 @@
 // 原文などの小窓。 create(ctx) → { open(anchorElement), close(), isOpen() }。見た目は css/note.css
 //   押した印の行のすぐ下（入らなければ上、どちらにも入らなければ広いほうに画面の6割まで）に出す。
+//   幅と左右の位置は、押した印のある段（2段のときは左か右）に合わせる。
 //   中身は章の note(id)。長いときは「▲ 前へ」「▼ 続き」で1画面分ずつ送る（指でも送れる）。
 //   小窓の中の引用・脚注を押すと中身が替わり、「‹ 戻る」で前の中身の読んでいた所に戻る。外を押すと丸ごと閉じる。
 import { el, button, scrollButtons } from './ui.js';
@@ -78,7 +79,7 @@ export function create(ctx) {
 
   function place() {
     const frame = ctx.root.getBoundingClientRect();
-    const column = ctx.pager.content.getBoundingClientRect();
+    const column = anchor.closest('.book-content').getBoundingClientRect();
     const floor = ctx.view.getBoundingClientRect().bottom - frame.top; // 下の場所（章の名前と目盛り）は隠さない
     const line = lineOf(anchor);
     const lineTop = line.top - frame.top;

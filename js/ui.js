@@ -19,7 +19,8 @@ export function button(text, onClick, className = 'btn') {
 // ------------------------------------------------------------------ 読む画面の部品（見た目は css/reader.css）
 //   gauge({ knob }) → { root, set(at), ticks(list) }：本全体の目盛り。at と list は 0〜1
 //   panel(ctx, title, className?) → { root, head, body }：全画面の小画面。右上の「閉じる」は ctx.close()
-//   hideCutLines(layer, content, visible, overlays)：上に重ねたもの（帯・小窓）の縁で半分になる行を、白い板で隠す
+//   hideCutLines(layer, panes, overlays)：上に重ねたもの（帯・小窓）の縁で半分になる行を、白い板で隠す。
+//     panes は pager.panes()（段ごとの { content, rect }）。2段のときは、板は重なる段の幅だけ
 
 export function gauge({ knob = false } = {}) {
   const root = el('div', knob ? 'rd-gauge rd-knobbed' : 'rd-gauge');
@@ -66,7 +67,11 @@ function screenLines(content, visible, edges) {
       range.selectNodeContents(node);
       rects.push(...range.getClientRects());
     } else if (node.nodeType === 1) {
-      if (['ruby', 'math', 'img', 'svg', 'tr', 'hr'].includes(node.localName)) rects.push(node.getBoundingClientRect());
+      // ルビの読み（rt）は元の字の箱の外にあるので、合わせた高さを1つの行にする（読みだけが板の外に残らないように）
+      if (node.localName === 'ruby') {
+        const all = [node, ...node.querySelectorAll('rt')].map((e) => e.getBoundingClientRect()).filter((r) => r.height);
+        if (all.length) rects.push(new DOMRect(all[0].left, Math.min(...all.map((r) => r.top)), all[0].width, Math.max(...all.map((r) => r.bottom)) - Math.min(...all.map((r) => r.top))));
+      } else if (['math', 'img', 'svg', 'tr', 'hr'].includes(node.localName)) rects.push(node.getBoundingClientRect());
       else for (const c of node.childNodes) visit(c);
     }
   };
@@ -88,16 +93,27 @@ function screenLines(content, visible, edges) {
 }
 
 // overlays の要素に data-mask="8" とあれば、まわりにその分の白い余白も付ける
-export function hideCutLines(layer, content, visible, overlays) {
+const SPILL = 24; // 2段のとき、板を段の左右に広げる幅（段の間の半分）
+
+export function hideCutLines(layer, panes, overlays) {
   layer.replaceChildren();
   if (!overlays.length) return;
-  const spans = overlays.map((over) => {
+  const boxes = overlays.map((over) => {
     const r = over.getBoundingClientRect();
     const pad = Number(over.dataset.mask) || 0;
-    return { from: r.top - pad, to: r.bottom + pad };
+    return { from: r.top - pad, to: r.bottom + pad, left: r.left, right: r.right };
   });
+  const two = panes.length > 1;
+  for (const { content, rect } of panes) {
+    // 2段のときは、その段に重なるものだけ（小窓は片方の段に出るので、反対の段の字は消さない）
+    const spans = two ? boxes.filter((b) => b.right > rect.left && b.left < rect.right) : boxes;
+    if (spans.length) coverPane(layer, content, rect, spans, two);
+  }
+}
+
+function coverPane(layer, content, visible, spans, two) {
   const lines = screenLines(content, visible, spans.flatMap((s) => [s.from, s.to]));
-  const origin = layer.getBoundingClientRect().top;
+  const origin = layer.getBoundingClientRect();
   for (const { from, to } of spans) {
     const hit = lines.filter((u) => u.bottom > from && u.top < to);
     // 書体によっては字の先が行の箱から少し出るので、2px 余分に隠す
@@ -109,8 +125,13 @@ export function hideCutLines(layer, content, visible, overlays) {
       if (u.top >= to && u.top < bottom) bottom = (u.top + bottom) / 2;
     }
     const mask = el('div', 'rd-mask');
-    mask.style.top = `${top - origin}px`;
+    mask.style.top = `${top - origin.top}px`;
     mask.style.height = `${bottom - top}px`;
+    if (two) {
+      mask.style.left = `${visible.left - SPILL - origin.left}px`;
+      mask.style.right = 'auto';
+      mask.style.width = `${visible.width + 2 * SPILL}px`;
+    }
     layer.append(mask);
   }
 }

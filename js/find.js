@@ -179,14 +179,17 @@ export function create(ctx) {
   function paint() {
     if (!mark) return;
     if (!globalThis.Highlight || !globalThis.CSS?.highlights) return;
-    const block = ctx.pager.elementAt(mark.ref);
-    const ranges = block ? rangesOf(block, mark) : [];
-    if (!ranges.length) return unmark();
-    const view = ctx.pager.visibleRect();
-    const shown = ranges.some((range) => [...range.getClientRects()].some((r) => r.bottom > view.top + 1 && r.top < view.bottom - 1));
-    if (!shown) return unmark();
-    reveal(ranges[0]);
-    CSS.highlights.set(MARK, new Highlight(...ranges));
+    // 2段のときは、同じかたまりが左右の段にある（右は写し）。両方に付けて、どちらかで見えていれば残す
+    const all = [];
+    let seen = null;
+    for (const { el: block, rect: view } of ctx.pager.elementsAt(mark.ref)) {
+      const ranges = rangesOf(block, mark);
+      all.push(...ranges);
+      seen ??= ranges.find((range) => [...range.getClientRects()].some((r) => r.bottom > view.top + 1 && r.top < view.bottom - 1));
+    }
+    if (!seen) return unmark();
+    reveal(seen);
+    CSS.highlights.set(MARK, new Highlight(...all));
     ctx.mask();
   }
 

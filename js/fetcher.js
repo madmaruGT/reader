@@ -5,6 +5,8 @@
 import { RelayError } from './relay.js';
 import { readMeta } from './bookmeta.js';
 import { sameContent } from './library.js';
+import { keepFonts } from './fonts.js';
+import { readPrefs } from './prefs.js';
 
 const aborted = () => new RelayError('aborted', '中止しました。');
 
@@ -71,6 +73,7 @@ export function createFetcher({ relay, store }) {
     }
     if (job.stop.signal.aborted) throw aborted();
     await store.saveBook({ ...file, sha256: got.sha256 }, got.bytes);
+    keepFonts(readPrefs()).catch(() => {}); // 通信なしで読むときの書体。待たない。失敗しても本の保存は成功
     await describe(file.id, got.bytes);
     await dropReplaced(file);
     return got.bytes;

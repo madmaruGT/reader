@@ -7,7 +7,7 @@
 // ファイルを足した・消したら、下の一覧 FILES か LAZY を直す。
 // app/ の中身を変えたら、公開する前に「node tools/stamp_sw.mjs」を実行する（2つの番号が中身から計算した値に変わる。手では直さない）。
 // --check を付けると、一覧の漏れ・余計と番号の合っていないことを調べるだけになる。
-const VERSION = '88deeb610ffe';
+const VERSION = '4f8e8a012e5c';
 const LAZY_VERSION = '7d05430c506b';
 const FILES = [
   'index.html',

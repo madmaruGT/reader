@@ -1,6 +1,14 @@
 // ページ送り：本全体の「かたまり」の1本の並び（flow.js）のうち、読んでいる所の前後だけを画面に入れて、1画面ずつ送る。
-//   createPager(view, flow, { onShow }) → { content, open, next, prev, relayout, here, screensLeft, rectOf, elementAt, visibleRect, destroy }
+//   createPager(view, flow, { onShow, spread }) → { content, contents, columns, open, next, prev, relayout, here, screensLeft,
+//                                                   rectOf, elementAt, elementsAt, visibleRect, panes, destroy }
 //   open('end' | { ref, char, inside, part })：here() が返す形をそのまま渡すと、同じ画面に戻れる
+//
+// 2段（見開き）：spread が真で、view の親（本の場所）が横長、かつ1段が文字の大きさの16倍以上のとき。
+//   左の段は content（かたまりの本体）。右の段は、表示にかかるかたまりの写し（contents[1]）。どちらも同じ形の
+//   「画面」{ item, delta, first, end, cut, hide }（page と right）を持ち、next は右の続きから2段、prev は左の手前の2段へ。
+//   ここでの「画面」は1段ぶん。1回の送りは、2段のとき2画面ぶん。
+//   here() の ref・char・inside・part は左の段の先頭、last・atEnd は右の段（空なら左）で決める。
+//   panes()：見えている段の [{ content, rect }]。elementsAt(ref)：段ごとの [{ el, rect }]（rect はその段の見える範囲）。
 //
 // 切ってはいけない「部品」は、文字の行（ルビは元の字と1つ）・別行の式・画像・表の1行（縦にまたがるセルでつながった行は1組）。
 // 部品の位置は、かたまりの上端からの距離で覚える。前に足したり外したりしても変わらないので、
@@ -24,6 +32,9 @@ const TRIM = 1.5; // そのとき、切り抜きを内側へ寄せる最大の�
 const CLASH = 3; // 行の箱がこれより大きく重なる所は、画面の切れ目にしない
 const ROOM = 65536; // 本文の上の余白。倍率を掛けても整数になる大きさ
 const MATH_FONT = '24px "STIX Two Math"';
+const GUTTER = 48; // 2段のときの、段の間
+const WIDEST = 46; // 1段の幅の上限（文字の大きさの倍数。reader.css の .rd-view と同じ）
+const NARROWEST = 16; // 2段にする、1段の幅の下限（文字の大きさの倍数）
 const ATOMIC = new Set(['img', 'svg', 'math', 'video', 'hr']);
 const HEADING = /^h[1-6]$/;
 // 横にはみ出すと、その部分だけ横に動く箱
@@ -75,10 +86,9 @@ function rubyRects(ruby, out, glue) {
 function tableRects(table, out, glue, height) {
   const whole = table.getBoundingClientRect();
   const wide = overflows(table);
-  if (wide && whole.height <= height - 2) {
-    out.push(box(whole, glue));
-    return;
-  }
+  // 横に動く表で1画面に入る高さのものは、行どうしに 'table' の印を付けて、なるべく分けない。
+  // 題（直前の説明）や見出しと合わせて入らないときは、この印を外して行で分ける（block）
+  const keep = wide && whole.height <= height - 2;
   const from = out.length;
   for (const c of table.children) if (c.localName === 'caption') collect(c, out, true, height);
   const rows = [...table.rows];
@@ -94,7 +104,7 @@ function tableRects(table, out, glue, height) {
     group = group ? join(group, r) : r;
     if (i >= end || i === rows.length - 1) {
       // 見出し行（typeset.js の印）で終わる組は、次の行と離さない
-      if (i < rows.length - 1 && row.classList.contains('hdr')) group.glue ||= 'hdr';
+      if (i < rows.length - 1) group.glue ||= row.classList.contains('hdr') ? 'hdr' : keep && 'table';
       out.push(group);
       group = null;
     }
@@ -239,7 +249,7 @@ function widen(elements, content) {
 }
 
 // ------------------------------------------------------------------ ページ送り
-export function createPager(view, flow, { onShow } = {}) {
+export function createPager(view, flow, { onShow, spread = false } = {}) {
   const saved = view.getAttribute('style');
   view.style.overflow = 'hidden';
   view.style.overflowAnchor = 'none';
@@ -248,6 +258,14 @@ export function createPager(view, flow, { onShow } = {}) {
   content.className = 'book-content';
   Object.assign(content.style, { position: 'absolute', top: '0', left: '0', width: '100%', overflowAnchor: 'none' });
   view.append(content);
+  // 右の段（2段のときだけ view に入れる）。中身は content のかたまりの写し
+  const side = document.createElement('div');
+  side.className = 'book-content';
+  Object.assign(side.style, { position: 'absolute', top: '0', left: `calc(50% + ${GUTTER / 2}px)`, width: `calc(50% - ${GUTTER / 2}px)`, overflowAnchor: 'none' });
+  let columns = 1;
+  let copies = new Map(); // かたまり → 右の段の写し
+  let copied = ''; // 写しの中身の目印
+  let generation = 0; // 並べ直すと増える（同じかたまりでも写し直す）
   let pad = 0;
   const setPad = (value) => {
     pad = value;
@@ -259,11 +277,12 @@ export function createPager(view, flow, { onShow } = {}) {
   let total = 0; // 要素の数
   let stale = true; // かたまりの位置（y・h）を測り直す必要がある
   let height = 0;
-  let shown = 0;
-  // いまの画面。item の上端からの距離で持つ：delta = 画面の上端、first = 先頭の部品の上端、end = ここより下は次の画面。
+  const seen = [{ hide: 0, visible: 0 }, { hide: 0, visible: 0 }]; // 段ごとの、見えている上下
+  // いまの画面（左の段）。item の上端からの距離で持つ：delta = 画面の上端、first = 先頭の部品の上端、end = ここより下は次の画面。
   // hide・cut は切り抜きの上下（行の箱が重なる所だけ、delta・end より少し内側になる）
   let page = null;
-  let history = []; // next() で通った画面
+  let right = null; // 右の段の画面。1段のとき・本の終わりは null
+  let history = []; // next() で通った [左, 右]
   let anchor = null; // 読んでいる場所 { ref, char }
   let bookFirst = null;
   const sums = new Map(); // 章の番号 → かたまりの重さの積み上げ
@@ -341,14 +360,26 @@ export function createPager(view, flow, { onShow } = {}) {
     items = [];
     total = 0;
     page = null;
+    right = null;
+    generation++;
+    side.textContent = '';
+    copies = new Map();
+    copied = '';
     stale = true;
   };
   function late(item) {
     if (destroyed || !item.el.isConnected) return;
     item.units = null;
     history = [];
+    generation++;
     stale = true;
-    if (page) paint();
+    if (!page) return;
+    if (columns < 2) return paint();
+    tops(); // 画像の分だけずれた位置を、先に測り直す
+    // 2段：左の始めから並べ直して、右はその続きにする
+    const left = layout(page.item.y + page.delta, page.item.y + page.first);
+    commit(left, after(left));
+    told();
   }
 
   const tops = () => {
@@ -415,29 +446,31 @@ export function createPager(view, flow, { onShow } = {}) {
     for (let i = a[0].i + 1; i <= b[0].i; i++) if (items[i].newPage) return true;
     return false;
   };
-  // a を次の部品と離したくないときは、その次の部品。header が false なら、表の見出し行の印は数えない
-  const gluedNext = (a, header) => {
+  // a を次の部品と離したくないときは、その次の部品。
+  // level が1以上なら横に動く表の印（'table'）を、2なら表の見出し行の印（'hdr'）も数えない
+  const gluedNext = (a, level) => {
     const u = unit(a);
     const b = step(a, 1);
     if (!b || breakBetween(a, b)) return null;
     // 行の箱が大きく重なる所（背の高い数式の下付き文字と、次の行のルビなど）は、横一文字に切ると
     // どちらかの字が欠けるので、画面の切れ目にしない
-    if ((u.glue && (header || u.glue !== 'hdr')) || bottom(a) - top(b) > CLASH) return b;
+    const glued = u.glue && !(level >= 1 && u.glue === 'table') && !(level >= 2 && u.glue === 'hdr');
+    if (glued || bottom(a) - top(b) > CLASH) return b;
     if (!u.caption) return null;
     return b[0] !== a[0] && isTable(b[0].el) ? b : null;
   };
   // ref を含む、離したくない部品のまとまり。1画面に入らないときは、まとめない。
-  // 表の見出し行のせいで入らないときは、先にそれだけを外す（表の説明と見出し行は離さない）
-  const block = (ref, header = true) => {
+  // 入らないときは、先に横に動く表の行どうしの印を、次に表の見出し行の印を外す（表の説明と最初の行は離さない）
+  const block = (ref, level = 0) => {
     let start = ref;
     for (;;) {
       const a = step(start, -1);
-      if (!a || !equal(gluedNext(a, header), start)) break;
+      if (!a || !equal(gluedNext(a, level), start)) break;
       start = a;
     }
     let end = ref;
-    for (let b; (b = gluedNext(end, header));) end = b;
-    if (bottom(end) - top(start) > height - 2) return header ? block(ref, false) : { start: ref, end: ref };
+    for (let b; (b = gluedNext(end, level));) end = b;
+    if (bottom(end) - top(start) > height - 2) return level < 2 ? block(ref, level + 1) : { start: ref, end: ref };
     return { start, end };
   };
   // 画面の上端をこの部品に合わせるときの位置。上の行が覗かないように、すき間の半分（最大4画素）だけ上。
@@ -451,17 +484,60 @@ export function createPager(view, flow, { onShow } = {}) {
   };
 
   // -------------------------------------------------- 画面に出す
+  // 段の中身 el を、offset を上端にして pg の範囲だけ見せる。段の間の側は、隣の段にかからない幅まで
+  const place = (el, pg, offset, n) => {
+    const dpr = window.devicePixelRatio || 1;
+    const visible = Math.max(0, Math.min(height, Math.round((pg.cut - pg.delta) * dpr) / dpr));
+    const hide = Math.min(visible, Math.round((pg.hide - pg.delta) * dpr) / dpr);
+    seen[n] = { hide, visible };
+    const near = columns < 2 ? [100, 100] : n ? [100, GUTTER / 2] : [GUTTER / 2, 100];
+    el.style.visibility = '';
+    el.style.transform = `translateY(${-offset}px)`;
+    el.style.clipPath = `inset(${offset + hide}px -${near[0]}px calc(100% - ${offset + visible}px) -${near[1]}px)`;
+  };
+
   function paint() {
     tops();
-    const dpr = window.devicePixelRatio || 1;
-    const offset = page.item.y + page.delta;
-    const visible = Math.max(0, Math.min(height, Math.round((page.cut - page.delta) * dpr) / dpr));
-    const hide = Math.min(visible, Math.round((page.hide - page.delta) * dpr) / dpr);
-    shown = visible;
-    content.style.visibility = '';
-    content.style.transform = `translateY(${-offset}px)`;
-    content.style.clipPath = `inset(${offset + hide}px -100px calc(100% - ${offset + visible}px) -100px)`;
+    place(content, page, page.item.y + page.delta, 0);
+    if (right) {
+      copy();
+      align();
+    } else side.style.visibility = 'hidden';
   }
+
+  // 右の段に、見せる範囲にかかるかたまりを写す。同じ範囲なら写し直さない（横に送った表などが戻らないように）
+  function copy() {
+    const from = right.item.y + right.delta;
+    const to = right.item.y + right.cut;
+    let a = right.item.i;
+    while (a > 0 && items[a].y > from - OVERLAP) a--;
+    let b = right.item.i;
+    while (b + 1 < items.length && items[b].y < to + OVERLAP) b++;
+    const list = items.slice(Math.max(0, a - 1), Math.min(items.length, b + 2));
+    const key = `${generation} ${list.map((x) => `${x.ref.s}:${x.ref.k}`).join(' ')}`;
+    if (key === copied) return;
+    copied = key;
+    copies = new Map(list.map((x) => [x, x.el.cloneNode(true)]));
+    side.replaceChildren(...copies.values());
+    // 写しの画像の大きさが後で決まったら、位置を合わせ直す
+    for (const img of side.querySelectorAll('img:not([width])')) {
+      if (!img.complete) img.addEventListener('load', () => { if (right && side.contains(img)) align(); }, { once: true });
+    }
+  }
+
+  // 写しを、左と同じ部品の位置（かたまりの上端からの距離）に合わせる
+  function align() {
+    const el = copies.get(right.item);
+    const top = el.getBoundingClientRect().top - side.getBoundingClientRect().top;
+    place(side, right, snap(top) + right.delta, 1);
+  }
+
+  // 左右の段を決めて、描く（描くのはここだけ）
+  const commit = (left, next = null) => {
+    page = left;
+    right = columns > 1 ? next : null;
+    paint();
+  };
 
   // 改ページや画面の下端を考えて、offset から見せる画面で最初に出し切れない部品
   const overflow = (offset, first, bound) => {
@@ -477,8 +553,8 @@ export function createPager(view, flow, { onShow } = {}) {
     return null;
   };
 
-  // offset から表示する。first は先頭の部品の上端。limit より下は出さない
-  const show = (offset, first, limit = Infinity) => {
+  // offset から始まる画面（1段ぶん）を決める。first は先頭の部品の上端。limit より下は出さない
+  const layout = (offset, first, limit = Infinity) => {
     tops();
     const dpr = window.devicePixelRatio || 1;
     const lead = firstWhere(offset, (r) => bottom(r) > offset + EPS);
@@ -503,19 +579,17 @@ export function createPager(view, flow, { onShow } = {}) {
     let hide = from;
     const above = firstWhere(from - height, (r) => bottom(r) > from - OVERLAP && top(r) < from - EPS);
     if (above && bottom(above) > from && bottom(above) - from < OVERLAP) hide = Math.min(from + TRIM, (from + bottom(above)) / 2);
-    page = { item, delta, first: first - item.y, end: end - item.y, cut: cut - item.y, hide: hide - item.y };
-    paint();
+    return { item, delta, first: first - item.y, end: end - item.y, cut: cut - item.y, hide: hide - item.y };
   };
-  const showFrom = (ref, limit) => show(offsetFor(ref), top(ref), limit);
+  const layoutFrom = (ref, limit) => layout(offsetFor(ref), top(ref), limit);
 
   // p を最後の部品にする画面（戻るとき・本の終わり）
-  const showUpTo = (p, limit) => {
+  const layoutUpTo = (p, limit) => {
     let start = block(p).start;
     const end = bottom(p);
     if (end - offsetFor(start) > height - 1 + EPS) {
       const from = (Number.isFinite(limit) ? limit : end) - height * 0.9;
-      show(from, from, limit);
-      return;
+      return layout(from, from, limit);
     }
     for (;;) {
       const a = step(start, -1);
@@ -526,8 +600,64 @@ export function createPager(view, flow, { onShow } = {}) {
     }
     // p までは全部入る。次の画面との間の余白が画面の下にはみ出すときは、画面の下端で切る
     // （そうしないと「入りきらない」とみなして、離したくない見出しごと隠してしまう）
-    showFrom(start, Math.min(limit, offsetFor(start) + height - 1));
+    return layoutFrom(start, Math.min(limit, offsetFor(start) + height - 1));
   };
+
+  // pg の次の画面。本の終わりなら null
+  const after = (pg) => {
+    tops();
+    // 次の画面とその先の分が入っていることを確かめる
+    reachDown(() => pg.item.y + pg.delta + (1 + OPEN_SCREENS) * height);
+    const find = () => overflow(pg.item.y + pg.delta, pg.item.y + pg.first, pg.item.y + pg.end);
+    let over = find();
+    while (!over && appendOne()) over = find();
+    if (!over) return null;
+    const offset = top(over) > pg.item.y + pg.first + EPS ? offsetFor(over) : -Infinity;
+    const now = pg.item.y + pg.delta;
+    if (offset > now + EPS) return layoutFrom(over);
+    const from = now + height * 0.9; // 画面より高い部品は9割ずつ
+    return layout(from, from);
+  };
+
+  // pg の前の画面。本の始めなら null
+  const before = (pg) => {
+    reachUp(() => pg.item.y + pg.first - BEHIND * height);
+    const lead = () => {
+      tops();
+      return pg.item.y + pg.first;
+    };
+    const find = () => {
+      const f = firstWhere(lead() - height, (r) => top(r) >= lead() - EPS);
+      return f ? step(f, -1) : lastUnit();
+    };
+    let p = find();
+    while (!p && prependOne()) p = find();
+    if (!p) return null;
+    const first = lead();
+    if (bottom(p) > first + EPS) {
+      // 高い部品の途中にいる
+      const from = Math.max(offsetFor(p), pg.item.y + pg.delta - height * 0.9);
+      return layout(from, Math.max(top(p), from), bottom(p));
+    }
+    return layoutUpTo(p, Math.max(bottom(p), (Math.max(bottom(p), first - 8) + first) / 2));
+  };
+
+  // 本の始めを左の段にした見開き
+  const fromStart = () => {
+    while (prependOne());
+    const left = layoutFrom(step([items[0], -1], 1));
+    commit(left, after(left));
+  };
+  // 本の終わりを出す（2段なら、終わりを右の段に。手前が無ければ始めから）
+  const toEnd = (p) => {
+    const last = layoutUpTo(p, Infinity);
+    if (columns < 2) return commit(last);
+    const left = before(last);
+    if (left) commit(left, last);
+    else fromStart();
+  };
+  // left を左の段にして出す
+  const openFrom = (left) => commit(left, columns > 1 ? after(left) : null);
 
   // -------------------------------------------------- 足りない分を入れる
   const appendOne = () => {
@@ -566,15 +696,25 @@ export function createPager(view, flow, { onShow } = {}) {
   };
 
   // -------------------------------------------------- 場所
+  // 画面 pg の先頭の部品と、最後の部品
+  const span = (pg) => {
+    const offset = pg.item.y + pg.delta;
+    const end = pg.item.y + pg.end;
+    const first = firstWhere(offset, (r) => bottom(r) > offset + EPS + 1);
+    if (!first) return null;
+    let last = first;
+    for (let r = first; r && bottom(r) <= end + EPS; r = step(r, 1)) last = r;
+    return { first, last };
+  };
   const current = () => {
     tops();
     const offset = page.item.y + page.delta;
-    const end = page.item.y + page.end;
-    const first = firstWhere(offset, (r) => bottom(r) > offset + EPS + 1);
-    if (!first) return null;
+    const mine = span(page);
+    if (!mine) return null;
+    const { first } = mine;
     const [item] = first;
-    let last = first;
-    for (let r = first; r && bottom(r) <= end + EPS; r = step(r, 1)) last = r;
+    const tail = right ?? page; // 見開きの終わりの側
+    const last = (right && span(right)?.last) || mine.last;
     const start = Math.max(top(first), offset);
     let char = 0;
     // part：先頭が何か。-1＝かたまりの始め、null＝字、0以上＝字より前にある図など（partsOf の番号）
@@ -589,7 +729,7 @@ export function createPager(view, flow, { onShow } = {}) {
     const unseen = previous ? step(previous, -1) : lastUnit();
     // flow.prev は前の章を読み解くことがあるので呼ばない（先読みが前を入れれば、本の最初まで正しくなる）
     const atStart = !unseen && same(items[0].ref, firstRef());
-    const over = overflow(offset, page.item.y + page.first, end);
+    const over = overflow(tail.item.y + tail.delta, tail.item.y + tail.first, tail.item.y + tail.end);
     const atEnd = !over && !flow.next(items[items.length - 1].ref);
     return { ref: { ...item.ref }, char, inside, part, last: { ...last[0].ref }, atStart, atEnd };
   };
@@ -634,7 +774,7 @@ export function createPager(view, flow, { onShow } = {}) {
     while (count > LIMIT) {
       const behind = offset - (items[from].y + items[from].h);
       const ahead = items[to - 1].y - (offset + height);
-      if (Math.max(behind, ahead) <= BEHIND * height) break;
+      if (Math.max(behind, ahead) <= BEHIND * columns * height) break;
       if (behind > ahead && from < page.item.i) count -= items[from++].count;
       else if (to - 1 > page.item.i) count -= items[--to].count;
       else break;
@@ -691,8 +831,9 @@ export function createPager(view, flow, { onShow } = {}) {
     const last = items[items.length - 1];
     const ahead = last.y + last.h - (offset + height);
     const room = total < LIMIT;
-    if (ahead < AHEAD * height && (room || ahead < BEHIND * height) && grow(false)) return later();
-    if (behind < BEHIND * height && grow(true)) return later();
+    // 2段では1回に2画面ぶん送るので、先読みも倍
+    if (ahead < AHEAD * columns * height && (room || ahead < BEHIND * columns * height) && grow(false)) return later();
+    if (behind < BEHIND * columns * height && grow(true)) return later();
     if (weighing(page.item.ref.s)) later();
   }
 
@@ -734,6 +875,8 @@ export function createPager(view, flow, { onShow } = {}) {
     if (destroyed) return false;
     clear();
     content.style.visibility = 'hidden';
+    side.style.visibility = 'hidden';
+    setColumns();
     height = view.clientHeight;
     view.style.setProperty('--page-height', `${height}px`);
     if (target === 'end') {
@@ -744,7 +887,7 @@ export function createPager(view, flow, { onShow } = {}) {
       reachUp(() => items[items.length - 1].y - BEHIND * height);
       const p = lastUnit();
       if (!p) return false;
-      showUpTo(p, Infinity);
+      toEnd(p);
       return true;
     }
     const { ref, char = 0, inside = 0, part } = target;
@@ -760,7 +903,7 @@ export function createPager(view, flow, { onShow } = {}) {
       found = lastUnit();
       while (!found && prependOne()) found = lastUnit();
       if (!found) return false;
-      showUpTo(found, Infinity);
+      toEnd(found);
       return true;
     }
     let charTop = null;
@@ -784,30 +927,37 @@ export function createPager(view, flow, { onShow } = {}) {
     // 画面より高い部品の途中の文字は、その行の少し上から出す
     if (charTop !== null && bottom(found) - top(found) > height - 1 && item.y + charTop > top(found)) {
       const from = item.y + charTop;
-      show(from, from);
-    } else showFrom(block(found).start);
+      openFrom(layout(from, from));
+    } else openFrom(layoutFrom(block(found).start));
     return true;
   }
 
+  // 段の数を決め、幅をそろえる（2段にする条件はここだけ）
+  function setColumns() {
+    const stage = view.parentElement;
+    const size = parseFloat(getComputedStyle(content).fontSize);
+    columns = spread && stage.clientWidth > stage.clientHeight && (stage.clientWidth - GUTTER) / 2 >= NARROWEST * size ? 2 : 1;
+    if (columns > 1) {
+      view.style.maxWidth = `calc(${2 * WIDEST} * var(--size, 24px) + ${GUTTER}px)`;
+      content.style.width = `calc(50% - ${GUTTER / 2}px)`;
+      view.append(side);
+    } else {
+      view.style.maxWidth = '';
+      content.style.width = '100%';
+      side.remove();
+    }
+  }
+
+  // history に残す形（かたまりは ref で覚える）
+  const keep = (pg) => pg && { ...pg, item: null, ref: pg.item.ref };
+
   const forward = () => {
     if (!page) return false;
-    tops();
-    // 次の画面とその先の分が入っていることを確かめる
-    reachDown(() => page.item.y + page.delta + (1 + OPEN_SCREENS) * height);
-    const offsetNow = page.item.y + page.delta;
-    const first = page.item.y + page.first;
-    const end = page.item.y + page.end;
-    let over = overflow(offsetNow, first, end);
-    while (!over && appendOne()) over = overflow(page.item.y + page.delta, page.item.y + page.first, page.item.y + page.end);
-    if (!over) return false;
-    history.push({ ...page, item: null, ref: page.item.ref });
-    const offset = top(over) > page.item.y + page.first + EPS ? offsetFor(over) : -Infinity;
-    const now = page.item.y + page.delta;
-    if (offset > now + EPS) showFrom(over);
-    else {
-      const from = now + height * 0.9; // 画面より高い部品は9割ずつ
-      show(from, from);
-    }
+    const left = after(right ?? page);
+    if (!left) return false;
+    const next = columns > 1 ? after(left) : null;
+    history.push([keep(page), keep(right)]);
+    commit(left, next);
     finish(false);
     return true;
   };
@@ -816,34 +966,32 @@ export function createPager(view, flow, { onShow } = {}) {
     if (!page) return false;
     const past = history.pop();
     if (past) {
-      let item = items.find((x) => same(x.ref, past.ref));
-      if (!item) {
-        load(past.ref);
-        item = items[0];
-      }
-      const { ref, ...rest } = past;
-      page = { ...rest, item };
-      paint();
-      reachDown(() => page.item.y + page.delta + OPEN_SCREENS * height);
+      const find = (ref) => items.find((x) => same(x.ref, ref));
+      if (!find(past[0].ref)) load(past[0].ref);
+      while (past[1] && !find(past[1].ref) && appendOne());
+      const restore = (kept) => {
+        if (!kept) return null;
+        const { ref, ...rest } = kept;
+        return { ...rest, item: find(ref) };
+      };
+      const left = restore(past[0]);
+      const next = restore(past[1]);
+      // 描く前に、右の段に写すかたまりまで入れておく
+      const end = next ?? left;
+      reachDown(() => end.item.y + end.delta + OPEN_SCREENS * height);
+      commit(left, next);
       finish(false);
       return true;
     }
-    reachUp(() => page.item.y + page.first - BEHIND * height);
-    const lead = () => page.item.y + page.first;
-    const find = () => {
-      const f = firstWhere(lead() - height, (r) => top(r) >= lead() - EPS);
-      return f ? step(f, -1) : lastUnit();
-    };
-    let p = find();
-    while (!p && prependOne()) p = find();
-    if (!p) return false;
-    const first = lead();
-    const offsetNow = page.item.y + page.delta;
-    if (bottom(p) > first + EPS) {
-      // 高い部品の途中にいる
-      const from = Math.max(offsetFor(p), offsetNow - height * 0.9);
-      show(from, Math.max(top(p), from), bottom(p));
-    } else showUpTo(p, Math.max(bottom(p), (Math.max(bottom(p), first - 8) + first) / 2));
+    const near = before(page);
+    if (!near) return false;
+    if (columns < 2) commit(near);
+    else {
+      // 左の手前の2段。左に出すものが無ければ、本の始めから左に並べ直す
+      const far = before(near);
+      if (far) commit(far, near);
+      else fromStart();
+    }
     finish(false);
     return true;
   };
@@ -865,7 +1013,8 @@ export function createPager(view, flow, { onShow } = {}) {
     tops();
     const s = page.item.ref.s;
     const sum = sumOf(s);
-    const end = page.item.y + page.end;
+    const tail = right ?? page;
+    const end = tail.item.y + tail.end;
     const mine = items.filter((x) => x.ref.s === s);
     if (!mine.length) return 0;
     // 画面の下端までに読んだ重さ
@@ -879,11 +1028,33 @@ export function createPager(view, flow, { onShow } = {}) {
     const perPixel = (sum[last.ref.k + 1] - sum[mine[0].ref.k]) / (span || 1);
     const rest = sum[sum.length - 1] - read;
     if (rest <= 0.5) return 0;
-    return Math.max(1, Math.ceil(rest / (perPixel * height) - 0.1));
+    return Math.max(1, Math.ceil(rest / (perPixel * height * columns) - 0.1)); // 2段なら見開きの数
+  }
+
+  // n 段目の見えている範囲（1段のときは view の幅いっぱい）
+  function paneRect(n) {
+    const v = view.getBoundingClientRect();
+    const { hide, visible } = page ? seen[n] : { hide: 0, visible: 0 };
+    const column = columns > 1 ? (n ? side : content).getBoundingClientRect() : v;
+    return new DOMRect(column.left, v.top + hide, column.width, Math.max(0, Math.min(v.height, visible) - hide));
+  }
+  // 見えている段
+  const panes = () => (right ? [content, side] : [content]).map((el, n) => ({ content: el, rect: paneRect(n) }));
+  // ref のかたまりの、段ごとの要素。右の段は写し
+  function elementsAt(ref) {
+    const item = items.find((x) => same(x.ref, ref));
+    if (!item) return [];
+    const out = [{ el: item.el, rect: paneRect(0) }];
+    if (right && copies.has(item)) out.push({ el: copies.get(item), rect: paneRect(1) });
+    return out;
   }
 
   return {
     content,
+    contents: [content, side],
+    get columns() {
+      return columns;
+    },
     open: (target) => run(async () => {
       history = [];
       if (!(await openAt(target))) return false;
@@ -903,19 +1074,20 @@ export function createPager(view, flow, { onShow } = {}) {
     here: () => (page ? current() : null),
     screensLeft,
     rectOf(ref, char = 0) {
-      const item = items.find((x) => same(x.ref, ref));
-      return item ? rectOfChar(item.el, char) : null;
+      const found = elementsAt(ref);
+      const rects = found.map((x) => rectOfChar(x.el, char));
+      const i = rects.findIndex((r, n) => r.bottom > found[n].rect.top && r.top < found[n].rect.bottom);
+      return rects[Math.max(0, i)] ?? null;
     },
     elementAt: (ref) => items.find((x) => same(x.ref, ref))?.el ?? null,
-    visibleRect() {
-      const v = view.getBoundingClientRect();
-      const hide = page ? page.hide - page.delta : 0;
-      return new DOMRect(v.left, v.top + hide, v.width, Math.max(0, Math.min(v.height, shown) - hide));
-    },
+    elementsAt,
+    visibleRect: () => paneRect(0),
+    panes,
     destroy() {
       destroyed = true;
       clearTimeout(timer);
       content.remove();
+      side.remove();
       items = [];
       if (saved === null) view.removeAttribute('style');
       else view.setAttribute('style', saved);

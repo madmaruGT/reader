@@ -66,12 +66,15 @@ async function main() {
   const [{ start }, { openReader }, pwa] = await Promise.all([import('./main.js'), import('./reader.js'), import('./pwa.js')]);
   const config = await fetch(new URL('config.json', APP)).then((r) => r.json()).catch(() => ({}));
 
-  // 新しい版の知らせ。本を読んでいる間は出さない
+  // 下の帯の知らせ（新しい版・通信なしの準備の失敗）。本を読んでいる間は出さない
   let reading = false;
   let updated = false;
-  const paint = () => { bar.hidden = !updated || reading; };
+  let unready = false;
+  const paint = () => {
+    line.textContent = updated ? 'アプリが新しくなりました' : '通信なしで読む準備ができませんでした。通信できる所で開き直してください。';
+    bar.hidden = !(updated || unready) || reading;
+  };
   const line = document.createElement('span');
-  line.textContent = 'アプリが新しくなりました';
   const again = document.createElement('button');
   again.type = 'button';
   again.textContent = '開き直す';
@@ -99,10 +102,15 @@ async function main() {
     }
   };
 
-  pwa.startOffline().then(() => pwa.watchUpdates(() => {
-    updated = true;
+  // 準備が済んでいる端末は、通信が無くても ready になる（知らせは出ない）
+  pwa.startOffline().then(({ ready }) => {
+    unready = !ready;
     paint();
-  }));
+    return pwa.watchUpdates(() => {
+      updated = true;
+      paint();
+    });
+  });
   boot.remove();
   await start({ root: document.querySelector('#app'), config, openReader: read });
 }

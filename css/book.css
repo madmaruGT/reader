@@ -1,6 +1,6 @@
 /* 本の中身の見た目。本の CSS は使わず、ここで決める。
    使う側は、本の中身を入れる要素に class="book-content" を付ける。
-   変えられるもの：--size（文字の大きさ）・--line（行の間。せまい1.5・ふつう1.65・ひろい1.9）・--font・--font-bold（書体）、
+   変えられるもの：--size（文字の大きさ）・--line（行の間。1.2〜2.4、最初は1.7）・--font・--font-bold（書体）、
    class の justify（右端をそろえる。英語の版には効かない）・dark（文字を濃く）・no-ruby（ルビを出さない）。
    画面の高さ --page-height はページ送りが入れる。 */
 
@@ -17,7 +17,7 @@
   padding: 0;
   font-family: var(--font, var(--regular));
   font-size: var(--size, 24px);
-  line-height: var(--line, 1.65);
+  line-height: var(--line, 1.7);
   color: #000;
   background: #fff;
   line-break: strict;
@@ -82,6 +82,20 @@
 .book-content div.eq > p { margin: 0; text-indent: 0; }
 .book-content div.eq > p:first-child { flex: 1 1 auto; min-width: 0; text-align: center !important; }
 .book-content div.eq > p:last-child { flex: 0 0 auto; margin-left: 0.8em; white-space: nowrap; font-family: "STIX Two Math", math; font-size: 0.95em; }
+/* 右に続きがある間だけ、右端に黒い細い線を出す（表・別行の式・行の中の長い式）。
+   下が黒い線（箱の右端に止まる）、上が白い覆い（中身の右端に付いて動く）。右端まで動かすと、白が黒に重なって消える。
+   中身がはみ出さないときは、初めから重なっている。影・ぼかし・動きは使わない（電子ペーパー） */
+.book-content table,
+.book-content p:has(> math[display="block"]),
+.book-content div.eq > p:first-child,
+.book-content .hscroll-inline {
+  background-color: #fff;
+  background-image: linear-gradient(#fff, #fff), linear-gradient(#000, #000);
+  background-position: right top, right 1px center; /* 白を左右に少し広くする（倍率が半端な画面で、消えたはずの線がにじまないように） */
+  background-size: 6px 100%, 3px calc(100% - 4px);
+  background-repeat: no-repeat;
+  background-attachment: local, scroll;
+}
 .book-content .hscroll-inline {
   display: inline-block;
   max-width: 100%;

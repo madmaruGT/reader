@@ -1,6 +1,7 @@
 // 縦に動かす読み方：本全体の「かたまり」の並び（flow.js）のうち、読んでいる所の前後だけを画面に入れて、指やホイールで縦に動かす。
 //   createScroller(view, flow, { onShow }) → pager.js の createPager と同じ形
-//     { content, open, next, prev, relayout, here, screensLeft, rectOf, elementAt, visibleRect, destroy }
+//     { content, contents, columns, open, next, prev, relayout, here, screensLeft, rectOf, elementAt, elementsAt, visibleRect, panes, destroy }
+//     縦に動かすときは、いつも1段（contents は content だけ）
 //   ほかに coasting()：指やホイールで動かしている最中か（その時に触れたのは「止める」操作とみなす）
 //   onShow(here, { scrolled })：scrolled は、前に知らせてから利用者が動かした量（画面の数）
 //
@@ -610,8 +611,16 @@ export function createScroller(view, flow, { onShow } = {}) {
     return Math.max(1, Math.ceil(rest / (perPixel * height) - 0.1));
   }
 
+  const visibleRect = () => {
+    const v = view.getBoundingClientRect();
+    return new DOMRect(v.left, v.top, v.width, v.height);
+  };
+  const elementAt = (ref) => items.find((x) => same(x.ref, ref))?.el ?? null;
+
   return {
     content,
+    contents: [content],
+    columns: 1,
     open: (target) => run(async () => {
       history = [];
       if (!(await openAt(target))) return false;
@@ -635,11 +644,13 @@ export function createScroller(view, flow, { onShow } = {}) {
       const item = items.find((x) => same(x.ref, ref));
       return item ? rectOfChar(item.el, char) : null;
     },
-    elementAt: (ref) => items.find((x) => same(x.ref, ref))?.el ?? null,
-    visibleRect() {
-      const v = view.getBoundingClientRect();
-      return new DOMRect(v.left, v.top, v.width, v.height);
+    elementAt,
+    elementsAt(ref) {
+      const el = elementAt(ref);
+      return el ? [{ el, rect: visibleRect() }] : [];
     },
+    visibleRect,
+    panes: () => [{ content, rect: visibleRect() }],
     destroy() {
       destroyed = true;
       clearTimeout(timer);
