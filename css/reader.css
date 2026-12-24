@@ -6,7 +6,8 @@
   --rule: #000;
   --side: 40px;
   /* 上下の余白。端末の「安全な余白」（時刻や下の横棒を避ける分）と8pxの大きい方。
-     アプリが時刻の帯の下から始まっているとき（rd-below-bar。js/reader.js が決める）は、上の安全な余白は足さない */
+     アプリが時刻の帯の下から始まっているとき（rd-below-bar。js/reader.js が決める）は、上の安全な余白は足さず 8px。
+     ただし iPad では、時刻の帯の下に付く「ぼかし」がアプリの上端から約34pt下まで届き、8px だと1行目がかすれるので 32px にする */
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --top: max(8px, var(--safe-top));
@@ -26,6 +27,7 @@
 }
 .rd-root.ipad { --rule: #bbb; }
 .rd-root.rd-below-bar { --top: 8px; }
+.rd-root.ipad.rd-below-bar { --top: 32px; }
 @media (max-width: 599px) {
   .rd-root { --side: 16px; }
 }
