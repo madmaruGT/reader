@@ -4,12 +4,13 @@
 
 .rd-root {
   --rule: #000;
-  --sub: #000;
   --side: 40px;
-  --top: max(32px, env(safe-area-inset-top));
-  /* 下の場所の高さ。目盛りは、端末の下の横棒より上に置く */
-  --lift: max(6px, env(safe-area-inset-bottom));
-  --foot: calc(var(--lift) + 50px);
+  /* 上下の余白。端末の「安全な余白」（時刻や下の横棒を避ける分）と8pxの大きい方。
+     アプリが時刻の帯の下から始まっているとき（rd-below-bar。js/reader.js が決める）は、上の安全な余白は足さない */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --top: max(8px, var(--safe-top));
+  --foot: max(8px, var(--safe-bottom));
   --left: max(var(--side), env(safe-area-inset-left));
   --right: max(var(--side), env(safe-area-inset-right));
   position: fixed;
@@ -23,7 +24,8 @@
   outline: none;
   -webkit-tap-highlight-color: transparent;
 }
-.rd-root.ipad { --rule: #bbb; --sub: #555; }
+.rd-root.ipad { --rule: #bbb; }
+.rd-root.rd-below-bar { --top: 8px; }
 @media (max-width: 599px) {
   .rd-root { --side: 16px; }
 }
@@ -51,22 +53,13 @@
 /* 大きな章の前は、改ページの代わりに広めの余白 */
 .rd-scrolling .rd-view .book-content > .rd-break { margin-top: calc(var(--page-height, 100vh) * 0.4); }
 
-/* ---------------------------------------------------------------- 下の場所：章の名前（か「元の場所へ」）・%・目盛り */
-.rd-foot { position: absolute; left: var(--left); right: var(--right); bottom: 0; height: var(--foot); font-size: 15px; line-height: 20px; color: var(--sub); }
-.rd-foot .rd-where { position: absolute; left: 0; right: 4em; bottom: calc(var(--lift) + 20px); height: 20px; }
-.rd-foot .rd-name { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.rd-foot .rd-pct { position: absolute; right: 0; bottom: calc(var(--lift) + 20px); }
-.rd-foot .rd-back { position: absolute; left: 0; top: -14px; justify-content: flex-start; padding: 0; border: 0; background: transparent; font-size: 15px; }
-.rd-foot .rd-gauge { position: absolute; left: 0; right: 0; bottom: var(--lift); }
-
-/* 目盛り（線の中心は、箱の中心） */
-.rd-gauge { position: relative; height: 12px; }
+/* 本全体の目盛り（下のメニュー。線の中心は、箱の中心） */
+.rd-gauge { position: relative; height: 48px; touch-action: none; cursor: pointer; user-select: none; -webkit-user-select: none; }
 .rd-gauge i { position: absolute; display: block; }
 .rd-gauge .rd-base { left: 0; right: 0; top: calc(50% - 0.5px); height: 1px; background: var(--rule); }
 .rd-gauge .rd-done { left: 0; top: calc(50% - 1.5px); height: 3px; background: #000; }
 .rd-gauge .rd-tick { top: calc(50% - 3px); width: 1px; height: 6px; background: #000; }
 .rd-gauge .rd-knob { top: calc(50% - 7px); width: 14px; height: 14px; margin-left: -7px; border-radius: 50%; background: #000; }
-.rd-gauge.rd-knobbed { height: 48px; touch-action: none; cursor: pointer; user-select: none; -webkit-user-select: none; }
 
 /* ---------------------------------------------------------------- 押すもの */
 .rd-btn { display: inline-flex; flex: none; align-items: center; justify-content: center; min-width: 48px; min-height: 48px; margin: 0; padding: 0 14px; border: 1px solid var(--rule); border-radius: 3px; background: #fff; color: #000; font: 17px/1.3 sans-serif; white-space: nowrap; cursor: pointer; user-select: none; -webkit-user-select: none; }
@@ -76,10 +69,12 @@
 
 /* ---------------------------------------------------------------- メニュー */
 .rd-bar { position: absolute; left: 0; right: 0; z-index: 5; background: #fff; padding: 8px max(16px, env(safe-area-inset-right)) 8px max(16px, env(safe-area-inset-left)); }
-.rd-bar.rd-upper { top: 0; padding-top: max(8px, env(safe-area-inset-top)); border-bottom: 2px solid var(--rule); }
-.rd-bar.rd-lower { bottom: 0; padding-bottom: max(8px, env(safe-area-inset-bottom)); border-top: 2px solid var(--rule); }
+.rd-bar.rd-upper { top: 0; padding-top: var(--top); border-bottom: 2px solid var(--rule); }
+.rd-bar.rd-lower { bottom: 0; padding-bottom: var(--foot); border-top: 2px solid var(--rule); }
 .rd-row { display: flex; align-items: center; gap: 8px; }
 .rd-row + .rd-row { margin-top: 6px; }
+/* 「‹ 元の場所へ」（戻る先があるときだけ） */
+.rd-return { justify-content: center; }
 .rd-bar .rd-title, .rd-bar .rd-name { flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 17px; }
 .rd-bar .rd-left, .rd-bar .rd-pct { flex: none; font-size: 16px; white-space: nowrap; }
 .rd-bar .rd-pct { min-width: 2.8em; text-align: right; }
@@ -100,7 +95,7 @@
 }
 
 /* ---------------------------------------------------------------- ほかの端末で読んだ場所の知らせ（下の帯） */
-.rd-bar.rd-offer { bottom: 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; padding-bottom: max(8px, env(safe-area-inset-bottom)); border-top: 2px solid var(--rule); }
+.rd-bar.rd-offer { bottom: 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; padding-bottom: var(--foot); border-top: 2px solid var(--rule); }
 .rd-offer p { flex: 1 1 15em; min-width: 0; margin: 0; font-size: 17px; line-height: 1.5; overflow-wrap: anywhere; }
 .rd-offer-name { display: inline-block; max-width: min(12em, 100%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 /* 短い知らせは、下の帯に重ねない */
@@ -111,7 +106,7 @@
 .rd-mask { position: absolute; left: 0; right: 0; background: #fff; pointer-events: auto; }
 
 /* ---------------------------------------------------------------- 小画面（目次・探す・文字）。ui.js の panel() */
-.rd-panel { position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; background: #fff; padding: max(8px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
+.rd-panel { position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; background: #fff; padding: var(--top) max(16px, env(safe-area-inset-right)) var(--foot) max(16px, env(safe-area-inset-left)); }
 /* 下から出るもの（本文を見ながら使う） */
 .rd-panel.rd-sheet { top: auto; max-height: 70%; border-top: 2px solid var(--rule); }
 .rd-head { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 8px; }
@@ -119,7 +114,7 @@
 .rd-body { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; }
 
 /* ---------------------------------------------------------------- 知らせ・開いています・開けません */
-.rd-say { position: absolute; left: 16px; right: 16px; bottom: calc(var(--foot) + 16px); z-index: 7; width: fit-content; max-width: calc(100% - 32px); margin: 0 auto; padding: 12px 18px; border: 2px solid #000; border-radius: 4px; background: #fff; font-size: 17px; line-height: 1.5; text-align: center; }
+.rd-say { position: absolute; left: 16px; right: 16px; bottom: calc(var(--say-over, var(--foot)) + 16px); z-index: 7; width: fit-content; max-width: calc(100% - 32px); margin: 0 auto; padding: 12px 18px; border: 2px solid #000; border-radius: 4px; background: #fff; font-size: 17px; line-height: 1.5; text-align: center; }
 .rd-cover { position: absolute; inset: 0; z-index: 8; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 24px; background: #fff; text-align: center; font-size: 18px; line-height: 1.7; }
 .rd-cover:empty { display: none; }
 .rd-cover h2 { margin: 0; font-size: 21px; }

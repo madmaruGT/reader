@@ -17,6 +17,8 @@
 // 前に足したり外したりしたときは、本文の上の余白（padding-top）で打ち消して、入っている中身の座標を変えない。
 // ずらし量（transform）で追いかけると、画面の倍率が半端なとき、文字の縁の描き方が変わって絵が動くため。
 
+import { wrapTable, fitWide } from './widemath.js';
+
 const EPS = 0.6; // この大きさの誤差は「同じ位置」とみなす
 const OPEN_SCREENS = 1.5; // 開くときに、先頭から入れる画面の数
 const BEHIND = 2; // 先読み：画面の前
@@ -29,6 +31,8 @@ const MEASURE_BUDGET = 25; // 部品を測る回の時間の目安（ms）
 const PAUSE = 30; // 先読みの間（ms）
 const OVERLAP = 6; // 行の箱の重なりとみなす大きさ
 const TRIM = 1.5; // そのとき、切り抜きを内側へ寄せる最大の大きさ
+const REACH = 4; // 字の下の先（( ) g y や下付き文字）が行の箱より下に出る量と、そのとき切り抜きを動かす量の上限
+const EDGE = 1; // 字の先を削らないための残し（字の基準線は画素に丸めて描かれるので、その分）
 const CLASH = 3; // 行の箱がこれより大きく重なる所は、画面の切れ目にしない
 const ROOM = 65536; // 本文の上の余白。倍率を掛けても整数になる大きさ
 const MATH_FONT = '24px "STIX Two Math"';
@@ -44,7 +48,10 @@ const snap = (v) => Math.round(v * 64) / 64; // ブラウザが並べる位置�
 
 // 字の無いことがある部品（図・数式・横線）。本の中の順番は並べ方で変わらないので、場所の番号に使える（place.js も使う）
 const PARTS = 'img, svg, video, hr, math';
-export const partsOf = (el) => [...(el.matches(PARTS) ? [el] : []), ...el.querySelectorAll(PARTS)];
+// data-part の付いた math は、折った式の2行目より後（widemath.js）。数えない
+export const partsOf = (el) => [...(el.matches(PARTS) ? [el] : []), ...el.querySelectorAll(PARTS)].filter((e) => !e.hasAttribute('data-part'));
+// 部品の場所。折った式は、まとまり全体
+export const partBox = (e) => (e.closest('.eq-fold') ?? e).getBoundingClientRect();
 
 // ------------------------------------------------------------------ 部品の測定
 const range = document.createRange();
@@ -88,7 +95,8 @@ function tableRects(table, out, glue, height) {
   const wide = overflows(table);
   // 横に動く表で1画面に入る高さのものは、行どうしに 'table' の印を付けて、なるべく分けない。
   // 題（直前の説明）や見出しと合わせて入らないときは、この印を外して行で分ける（block）
-  const keep = wide && whole.height <= height - 2;
+  const box_ = table.parentElement.classList.contains('more-table') ? table.parentElement.getBoundingClientRect() : whole; // 下の「続き ▶」も含めて
+  const keep = wide && box_.height <= height - 2;
   const from = out.length;
   for (const c of table.children) if (c.localName === 'caption') collect(c, out, true, height);
   const rows = [...table.rows];
@@ -129,11 +137,25 @@ function collect(node, out, glue, height) {
     return;
   }
   if (tag === 'br') return;
+  if (tag === 'button') {
+    // 「続き ▶」は、直前の行と離さない。合わせると画面より高くなるときは、別の部品にする（行が2回出ないように）
+    const r = node.getBoundingClientRect();
+    const last = out[out.length - 1];
+    if (last && r.bottom - last.top <= height - 2) last.bottom = Math.max(last.bottom, r.bottom);
+    else out.push(box(r, glue));
+    return;
+  }
+  // 折った式と、ボタンの付いた式は、1画面に入る高さなら分けない（表の箱は、行で分ける）
+  if (node.matches('.eq-fold, .more-box:not(.more-table)') && node.getBoundingClientRect().height <= height - 2) {
+    out.push(box(node.getBoundingClientRect(), glue));
+    return;
+  }
   if (tag === 'ruby') rubyRects(node, out, glue);
   else if (tag === 'table') tableRects(node, out, glue, height);
   else if (tag === 'figure' && node.getBoundingClientRect().height <= height - 2) out.push(box(node.getBoundingClientRect(), glue));
   else if (node.matches(SCROLLS) && overflows(node) && node.getBoundingClientRect().height <= height - 2) out.push(box(node.getBoundingClientRect(), glue));
-  else if (tag === 'div' && node.classList.contains('eq')) out.push(box(node.getBoundingClientRect(), glue));
+  // 番号の付いた式は分けない。折って画面より高くなったものだけは、行で分ける
+  else if (tag === 'div' && node.classList.contains('eq') && (node.getBoundingClientRect().height <= height - 2 || !node.querySelector('.eq-fold'))) out.push(box(node.getBoundingClientRect(), glue));
   else for (const c of node.childNodes) collect(c, out, glue || HEADING.test(tag), height);
 }
 
@@ -152,7 +174,42 @@ function mergeLines(rects) {
 }
 
 const isCaption = (el) => el.localName === 'p' && el.childElementCount === 1 && el.firstElementChild.matches('small.caption');
-const isTable = (el) => el.localName === 'table' || el.querySelector(':scope > table') !== null;
+const isTable = (el) => el.localName === 'table' || el.querySelector(':scope > table, :scope > .more-table') !== null;
+
+// ------------------------------------------------------------------ 行の字の上の空き（薄い点を消すのに使う）
+// 画面の座標で from〜to の行について、字や線が始まりうる一番上を返す。字は、行の箱の上に空きがある。
+// 空きは書体と字の並びで違うので、その行の字を実際に測る。図・式・表・ボタンは、箱の上端から字や線がある
+const WHOLE = 'img, svg, video, hr, math, table, button, div.eq, .eq-fold, .more-box';
+let ruler = null;
+function inkOf(el, from, to) {
+  const inLine = (r) => r.height > 0.3 && (r.top + r.bottom) / 2 > from && (r.top + r.bottom) / 2 < to;
+  let ink = Infinity;
+  const visit = (node) => {
+    if (node.nodeType === 1) {
+      if (hidden(node) || node.localName === 'rp') return;
+      if (!node.matches(WHOLE)) for (const c of node.childNodes) visit(c);
+      else if (inLine(node.getBoundingClientRect())) ink = Math.min(ink, node.getBoundingClientRect().top);
+      return;
+    }
+    if (node.nodeType !== 3 || !textRects(node).some(inLine)) return;
+    let text = '';
+    let top = Infinity;
+    for (let i = 0; i < node.length; i++) {
+      const r = charRect(node, i);
+      if (!r || !inLine(r)) continue;
+      text += node.data[i];
+      top = Math.min(top, r.top);
+    }
+    if (!text) return;
+    const style = getComputedStyle(node.parentElement);
+    ruler ??= document.createElement('canvas').getContext('2d');
+    ruler.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    const m = ruler.measureText(text);
+    ink = Math.min(ink, top + (Math.max(0, m.fontBoundingBoxAscent - m.actualBoundingBoxAscent) || 0)); // 分からなければ、空きは無いとする
+  };
+  visit(el);
+  return Number.isFinite(ink) ? ink : from;
+}
 
 // ------------------------------------------------------------------ 読んでいる場所（文字の位置）
 const textNodes = (el) => {
@@ -206,48 +263,6 @@ function rectOfChar(el, offset) {
   return el.getBoundingClientRect();
 }
 
-// ------------------------------------------------------------------ 列より長い、行の途中の数式
-// 分けられずにはみ出すものは、その部分だけ横に動かせるようにする。先に全部測ってから、まとめて直す
-function widen(elements, content) {
-  const limit = content.clientWidth;
-  const inners = new Map();
-  const inner = (el) => {
-    if (!inners.has(el)) {
-      const style = getComputedStyle(el);
-      inners.set(el, el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight));
-    }
-    return inners.get(el);
-  };
-  const wide = [];
-  const loose = [];
-  for (const el of elements) {
-    const maths = el.localName === 'math' ? [el] : el.getElementsByTagName('math');
-    for (const math of maths) {
-      if (math.getAttribute('display') === 'block' || math.closest('table, .hscroll-inline, div.eq')) continue;
-      const width = math.getBoundingClientRect().width;
-      if (width <= limit * 0.6) continue;
-      const holder = math.closest('p, li, dd, dt, blockquote, figure, pre, div, h1, h2, h3, h4, h5, h6') ?? el;
-      if (width > inner(holder) + 1) wide.push(math);
-    }
-    // 改行させないまとまり（記号とのまとまり・長い読みのルビ）が行より広いときは、折り返しを許す
-    for (const keep of el.querySelectorAll('.keep, ruby')) {
-      const width = keep.getBoundingClientRect().width;
-      if (width <= limit * 0.6) continue;
-      const holder = keep.closest('p, li, dd, dt, blockquote, figure, pre, div, h1, h2, h3, h4, h5, h6') ?? el;
-      if (width > inner(holder) + 1) loose.push(keep);
-    }
-  }
-  for (const keep of loose) {
-    for (const e of [keep, ...keep.querySelectorAll('rt')]) e.style.whiteSpace = 'normal';
-  }
-  for (const math of wide) {
-    const span = document.createElement('span');
-    span.className = 'hscroll-inline';
-    math.replaceWith(span);
-    span.append(math);
-  }
-}
-
 // ------------------------------------------------------------------ ページ送り
 export function createPager(view, flow, { onShow, spread = false } = {}) {
   const saved = view.getAttribute('style');
@@ -296,7 +311,7 @@ export function createPager(view, flow, { onShow, spread = false } = {}) {
 
   // -------------------------------------------------- 画面に入れる・外す
   const make = (ref) => {
-    const el = flow.render(ref);
+    const el = wrapTable(flow.render(ref));
     return { ref, el, i: 0, count: el.getElementsByTagName('*').length + 1, newPage: flow.newPage(ref), y: 0, h: 0, units: null };
   };
   const reindex = () => {
@@ -342,7 +357,7 @@ export function createPager(view, flow, { onShow, spread = false } = {}) {
       }
     }
     reindex();
-    widen(list.map((x) => x.el), content);
+    fitWide(list.map((x) => x.el), content);
   };
   const remove = (from, to) => {
     if (to <= from) return;
@@ -423,6 +438,11 @@ export function createPager(view, flow, { onShow, spread = false } = {}) {
   const unit = ([item, j]) => unitsOf(item)[j];
   const top = (ref) => ref[0].y + unit(ref).top;
   const bottom = (ref) => ref[0].y + unit(ref).bottom;
+  const inkTop = (ref) => {
+    const u = unit(ref);
+    const at = ref[0].el.getBoundingClientRect().top + u.top;
+    return top(ref) + Math.max(0, inkOf(ref[0].el, at, at + u.bottom - u.top) - at);
+  };
   const equal = (a, b) => !!a && !!b && a[0] === b[0] && a[1] === b[1];
   const lastUnit = () => (items.length ? step([items[items.length - 1], unitsOf(items[items.length - 1]).length], -1) : null);
   // test が初めて成り立つ部品。y より前のかたまりは飛ばす
@@ -519,6 +539,7 @@ export function createPager(view, flow, { onShow, spread = false } = {}) {
     copied = key;
     copies = new Map(list.map((x) => [x, x.el.cloneNode(true)]));
     side.replaceChildren(...copies.values());
+    for (const e of side.querySelectorAll('.at-end')) e.classList.remove('at-end'); // 写しは左端から（横の位置は写らない）
     // 写しの画像の大きさが後で決まったら、位置を合わせ直す
     for (const img of side.querySelectorAll('img:not([width])')) {
       if (!img.complete) img.addEventListener('load', () => { if (right && side.contains(img)) align(); }, { once: true });
@@ -575,10 +596,18 @@ export function createPager(view, flow, { onShow, spread = false } = {}) {
     }
     // 背の高い数式などで行の箱が少し重なる所は、隣の行の端が覗かないように、重なりの中ほどで切る
     const next = firstWhere(end, (r) => bottom(r) > end + EPS);
-    const cut = next && top(next) < end && end - top(next) < OVERLAP ? Math.max(end - TRIM, (end + top(next)) / 2) : end;
+    let cut = next && top(next) < end && end - top(next) < OVERLAP ? Math.max(end - TRIM, (end + top(next)) / 2) : end;
     let hide = from;
     const above = firstWhere(from - height, (r) => bottom(r) > from - OVERLAP && top(r) < from - EPS);
     if (above && bottom(above) > from && bottom(above) - from < OVERLAP) hide = Math.min(from + TRIM, (from + bottom(above)) / 2);
+    // 前の行とのすき間がほとんど無いと、字の下の先が点になって残る。1行目の字の上の空きの中で、切り抜きを下げる
+    // （ルビ・数式・画像・表・ボタンは、箱の上端が字や線の先なので、その分は動かない）
+    const head = firstWhere(from, (r) => top(r) >= from - EPS);
+    const prior = head && step(head, -1);
+    if (prior && bottom(prior) > from - REACH && bottom(prior) - from < OVERLAP) hide = Math.max(hide, Math.min(inkTop(head) - EDGE, bottom(prior) + REACH));
+    // 下の端も同じ：次の行との間がほとんど無いときは、次の行の字が始まる手前まで見せる（最後の行の下の先が欠けない）
+    const last = next && step(next, -1);
+    if (last && bottom(last) <= end + EPS && top(next) - bottom(last) < REACH && end - top(next) < OVERLAP) cut = Math.max(cut, Math.min(inkTop(next) - EDGE, bottom(last) + REACH));
     return { item, delta, first: first - item.y, end: end - item.y, cut: cut - item.y, hide: hide - item.y };
   };
   const layoutFrom = (ref, limit) => layout(offsetFor(ref), top(ref), limit);
@@ -739,7 +768,7 @@ export function createPager(view, flow, { onShow, spread = false } = {}) {
     const r = el.textContent.trim() ? rectOfChar(el, char) : null;
     const middle = r ? (r.top + r.bottom) / 2 - origin : -Infinity;
     const textual = middle > start && middle < to;
-    const boxes = partsOf(el).map((e) => e.getBoundingClientRect());
+    const boxes = partsOf(el).map(partBox);
     const at = boxes.findIndex((b) => {
       const c = (b.top + b.bottom) / 2 - origin;
       return b.height > 0 && c > from - 1 && c < to + 1;
@@ -912,7 +941,7 @@ export function createPager(view, flow, { onShow, spread = false } = {}) {
       const middle = (r) => (r.top + r.bottom) / 2 - origin;
       const parts = part !== null && part >= 0 ? partsOf(item.el) : [];
       let y = null;
-      if (parts.length) y = middle((parts[part] ?? parts[parts.length - 1]).getBoundingClientRect());
+      if (parts.length) y = middle(partBox(parts[part] ?? parts[parts.length - 1]));
       else if (char > 0 || part === null) {
         const r = rectOfChar(item.el, char);
         y = middle(r);

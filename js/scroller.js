@@ -8,7 +8,8 @@
 // 画面の中で動くのは view だけ。下は、残り2画面を切ったら動いている間にも足す。上に足す・遠くを外すのは、
 // 動きが0.2秒止まり、指が離れているときだけ（動いている最中に位置を直すと、勢いが止まるため）。
 // 位置を直すときは、見えているかたまりの画面の上の位置が変わらないように scrollTop を合わせる。
-import { partsOf } from './pager.js';
+import { partsOf, partBox } from './pager.js';
+import { wrapTable, fitWide } from './widemath.js';
 
 const STILL = 200; // これだけ動きが無ければ「止まった」
 const PAUSE = 30; // 続けて足すときの間（ms）
@@ -30,14 +31,21 @@ const textRects = (node) => {
   return [...range.getClientRects()].filter((r) => r.width > 0.3 && r.height > 0.3);
 };
 
-// el の中の行・図・表の1行。上端と下端は el の上端からの距離
-function linesOf(el) {
+// el の中の行・図・表の1行。上端と下端は el の上端からの距離。height は画面の高さ
+function linesOf(el, height) {
   const rects = [];
   const visit = (node) => {
     if (node.nodeType === 3) rects.push(...textRects(node));
     else if (node.nodeType === 1 && !node.hidden) {
       const tag = node.localName;
-      if (tag === 'ruby') {
+      // 折った式と、ボタンの付いた式は、画面に入る高さなら1行とみなす
+      if (node.matches('.eq-fold, .more-box:not(.more-table)') && node.getBoundingClientRect().height <= height) rects.push(node.getBoundingClientRect());
+      else if (tag === 'button') { // 「続き ▶」は、直前の行と離さない（合わせると画面より高くなるときは別）
+        const r = node.getBoundingClientRect();
+        const last = rects[rects.length - 1];
+        if (last && r.bottom - last.top <= height) rects[rects.length - 1] = { top: last.top, bottom: r.bottom };
+        else rects.push(r);
+      } else if (tag === 'ruby') {
         const all = [node, ...node.querySelectorAll('rt')].map((e) => e.getBoundingClientRect()).filter((r) => r.height > 0.3);
         if (all.length) rects.push({ top: Math.min(...all.map((r) => r.top)), bottom: Math.max(...all.map((r) => r.bottom)) });
       } else if (['img', 'svg', 'math', 'video', 'hr', 'tr'].includes(tag)) {
@@ -107,42 +115,6 @@ function rectOfChar(el, offset) {
     rest -= node.length;
   }
   return el.getBoundingClientRect();
-}
-
-// 列より広い、行の途中の数式は、その部分だけ横に動かせるようにする（pager.js の widen と同じ扱い）
-function widen(elements, content) {
-  const limit = content.clientWidth;
-  const inners = new Map();
-  const inner = (el) => {
-    if (!inners.has(el)) {
-      const style = getComputedStyle(el);
-      inners.set(el, el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight));
-    }
-    return inners.get(el);
-  };
-  const holderOf = (node, el) => node.closest('p, li, dd, dt, blockquote, figure, pre, div, h1, h2, h3, h4, h5, h6') ?? el;
-  const wide = [];
-  const loose = [];
-  for (const el of elements) {
-    for (const math of el.localName === 'math' ? [el] : el.getElementsByTagName('math')) {
-      if (math.getAttribute('display') === 'block' || math.closest('table, .hscroll-inline, div.eq')) continue;
-      const width = math.getBoundingClientRect().width;
-      if (width > limit * 0.6 && width > inner(holderOf(math, el)) + 1) wide.push(math);
-    }
-    for (const keep of el.querySelectorAll('.keep, ruby')) {
-      const width = keep.getBoundingClientRect().width;
-      if (width > limit * 0.6 && width > inner(holderOf(keep, el)) + 1) loose.push(keep);
-    }
-  }
-  for (const keep of loose) {
-    for (const e of [keep, ...keep.querySelectorAll('rt')]) e.style.whiteSpace = 'normal';
-  }
-  for (const math of wide) {
-    const span = document.createElement('span');
-    span.className = 'hscroll-inline';
-    math.replaceWith(span);
-    span.append(math);
-  }
 }
 
 // ------------------------------------------------------------------ 縦に動かす
@@ -222,7 +194,7 @@ export function createScroller(view, flow, { onShow } = {}) {
 
   // -------------------------------------------------- 画面に入れる・外す
   const make = (ref) => {
-    const el = flow.render(ref);
+    const el = wrapTable(flow.render(ref));
     // 大きな章の前は、改ページの代わりに広めの余白
     if (flow.newPage(ref) && !same(ref, firstRef())) el.classList.add('rd-break');
     return { ref, el, count: el.getElementsByTagName('*').length + 1, lines: null };
@@ -241,7 +213,7 @@ export function createScroller(view, flow, { onShow } = {}) {
         if (!img.complete) img.addEventListener('load', () => { item.lines = null; }, { once: true });
       }
     }
-    widen(list.map((x) => x.el), content);
+    fitWide(list.map((x) => x.el), content);
   };
   const add = (list, atStart) => {
     if (atStart) holding(() => insert(list, true));
@@ -332,7 +304,7 @@ export function createScroller(view, flow, { onShow } = {}) {
   };
 
   // -------------------------------------------------- 行
-  const lines = (item) => (item.lines ??= linesOf(item.el));
+  const lines = (item) => (item.lines ??= linesOf(item.el, height));
   // 画面の座標（view の上端が 0）で from〜to にかかる行
   const linesIn = (from, to) => {
     const out = [];
@@ -356,7 +328,7 @@ export function createScroller(view, flow, { onShow } = {}) {
     const r = el.textContent.trim() ? rectOfChar(el, char) : null;
     const middle = r ? (r.top + r.bottom) / 2 - o : -Infinity;
     const textual = middle > from - 1 && middle < to + 1;
-    const boxes = partsOf(el).map((e) => e.getBoundingClientRect());
+    const boxes = partsOf(el).map(partBox);
     const at = boxes.findIndex((b) => {
       const c = (b.top + b.bottom) / 2 - o;
       return b.height > 0 && c > from - 1 && c < to + 1;
@@ -507,7 +479,7 @@ export function createScroller(view, flow, { onShow } = {}) {
       const o = origin();
       const parts = part !== null && part >= 0 ? partsOf(item.el) : [];
       let spot = null;
-      if (parts.length) spot = (parts[part] ?? parts[parts.length - 1]).getBoundingClientRect();
+      if (parts.length) spot = partBox(parts[part] ?? parts[parts.length - 1]);
       else if (char > 0 || part === null) spot = rectOfChar(item.el, char);
       let middle = spot ? (spot.top + spot.bottom) / 2 - o : null;
       if (middle === null && inside > 0) middle = y + inside * (boxOf(item).bottom - y);

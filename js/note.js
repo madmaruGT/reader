@@ -80,7 +80,7 @@ export function create(ctx) {
   function place() {
     const frame = ctx.root.getBoundingClientRect();
     const column = anchor.closest('.book-content').getBoundingClientRect();
-    const floor = ctx.view.getBoundingClientRect().bottom - frame.top; // 下の場所（章の名前と目盛り）は隠さない
+    const floor = ctx.view.getBoundingClientRect().bottom - frame.top; // 本文の枠より下（下の安全な余白）には出さない
     const line = lineOf(anchor);
     const lineTop = line.top - frame.top;
     const lineBottom = line.bottom - frame.top;

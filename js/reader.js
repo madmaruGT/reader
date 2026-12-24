@@ -38,6 +38,7 @@ import { openEpub } from './epub.js';
 import { createFlow } from './flow.js';
 import { createPager } from './pager.js';
 import { createScroller } from './scroller.js';
+import { pressMore, syncMore } from './widemath.js';
 import { readPrefs, writePrefs } from './prefs.js';
 import { prepareFonts } from './fonts.js';
 import { placeOf, resolve, textLength } from './place.js';
@@ -46,7 +47,7 @@ import { create as createNote } from './note.js';
 import { create as createSettings } from './settings.js';
 import { create as createFind } from './find.js';
 import { deviceKind } from './pwa.js';
-import { el, button, gauge, hideCutLines } from './ui.js';
+import { el, button, gauge, hideCutLines, belowStatusBar } from './ui.js';
 
 const STYLES = ['book', 'reader', 'toc', 'note', 'settings', 'find'];
 const LABEL = { ja: '日本語', enja: '英語＋訳', en: '英語', '': 'そのまま' };
@@ -141,16 +142,7 @@ function createReader({ title = '', versions, version, place = null, onPlace, on
   root.dataset.state = 'opening';
   const page = el('div', 'rd-page');
   const stage = el('div', 'rd-stage');
-  const foot = el('div', 'rd-foot');
-  const where = el('div', 'rd-where');
-  const footName = el('span', 'rd-name');
-  const backButton = button('‹ 元の場所へ', () => goBack(), 'rd-btn rd-back');
-  backButton.hidden = true;
-  where.append(footName, backButton);
-  const footPct = el('span', 'rd-pct');
-  const footGauge = gauge();
-  foot.append(where, footPct, footGauge.root);
-  page.append(stage, foot);
+  page.append(stage);
 
   const masks = el('div', 'rd-masks');
   const menu = el('div', 'rd-menu');
@@ -187,19 +179,23 @@ function createReader({ title = '', versions, version, place = null, onPlace, on
     }
     if (versionButtons.length) upper.append(row);
   }
+  // 戻る先があるときだけの段。無いときは場所も取らない
+  const returnRow = el('div', 'rd-row rd-return');
+  returnRow.hidden = true;
+  returnRow.append(button('‹ 元の場所へ', () => goBack(), 'rd-btn rd-back'));
   const infoRow = el('div', 'rd-row');
   const menuName = el('span', 'rd-name');
   const left = el('span', 'rd-left');
   const menuPct = el('span', 'rd-pct');
   infoRow.append(menuName, left, menuPct);
   const moveRow = el('div', 'rd-row');
-  const menuGauge = gauge({ knob: true });
+  const menuGauge = gauge();
   moveRow.append(
     act('prev', '‹ 前の章', () => chapter(-1), 'rd-btn rd-plain'),
     menuGauge.root,
     act('next', '次の章 ›', () => chapter(1), 'rd-btn rd-plain'),
   );
-  lower.append(infoRow, moveRow);
+  lower.append(returnRow, infoRow, moveRow);
 
   // ほかの端末で読んだ場所の知らせ
   const offerBar = el('div', 'rd-bar rd-offer');
@@ -234,9 +230,19 @@ function createReader({ title = '', versions, version, place = null, onPlace, on
   document.body.append(root);
   root.focus({ preventScroll: true });
 
+  // ------------------------------------------------------------ 上の余白
+  // 時刻の帯の下から始まっていれば、上の安全な余白を足さない（reader.css）。指で広げている間は決め直さない
+  const fit = () => {
+    if (zoomed()) return;
+    root.classList.toggle('rd-below-bar', belowStatusBar({ screenWidth: screen.width, screenHeight: screen.height, innerWidth, innerHeight }));
+  };
+
   // ------------------------------------------------------------ 知らせ
   function say(text, ms = 2000) {
     if (closed) return;
+    // 下のメニューが出ている間は、その上に出す
+    if (open === 'menu') message.style.setProperty('--say-over', `${lower.offsetHeight}px`);
+    else message.style.removeProperty('--say-over');
     message.textContent = text;
     message.hidden = false;
     if (ms) later('say', ms, () => { message.hidden = true; });
@@ -263,22 +269,21 @@ function createReader({ title = '', versions, version, place = null, onPlace, on
     hideCutLines(masks, pager.panes(), overlays);
   }
 
-  // ------------------------------------------------------------ 下の場所とメニュー
+  // ------------------------------------------------------------ メニュー
   const percent = (p) => `${Math.round(p * 100)}%`;
   const fraction = () => (here ? (here.atEnd ? 1 : flow.fraction(here.ref, here.inside)) : 0);
   const heading = (ref) => flow.heading(ref)?.label ?? '';
 
   function update() {
     if (closed || !here) return;
-    const p = fraction();
-    const name = heading(here.ref);
-    footName.textContent = name;
-    footName.hidden = !!origin;
-    backButton.hidden = !origin;
-    footPct.textContent = percent(p);
-    footGauge.set(p);
+    // 帯の高さが変わるので、出ているときは、縁の行を隠し直す
+    if (returnRow.hidden !== !origin) {
+      returnRow.hidden = !origin;
+      if (open === 'menu') mask();
+    }
     if (open !== 'menu') return;
-    menuName.textContent = name;
+    const p = fraction();
+    menuName.textContent = heading(here.ref);
     menuPct.textContent = percent(p);
     menuGauge.set(p);
     const rest = pager.screensLeft();
@@ -452,7 +457,6 @@ function createReader({ title = '', versions, version, place = null, onPlace, on
     ver = which;
     style(root, fonts);
     starts = flow.chapters();
-    footGauge.ticks(starts);
     menuGauge.ticks(starts);
   }
 
@@ -462,6 +466,7 @@ function createReader({ title = '', versions, version, place = null, onPlace, on
     try {
       await ensureStyles();
       if (closed) return;
+      fit();
       const made = await load(ver, false);
       if (!made) return;
       adopt(made, ver);
@@ -587,9 +592,13 @@ function createReader({ title = '', versions, version, place = null, onPlace, on
     }
   }
 
+  // 戻るのは寄り道の終わりなので、目次や「探す」で移るときと同じく、閉じて本文を見せる
+  // （前の章・次の章と目盛りは、続けて使うのでメニューを出したままにする）
   async function goBack() {
     const target = origin;
     if (!target) return;
+    closePanel();
+    root.focus({ preventScroll: true });
     await jump(target.ref, target);
     origin = null;
     update();
@@ -751,6 +760,15 @@ function createReader({ title = '', versions, version, place = null, onPlace, on
     closePanel();
   }, { capture: true });
 
+  // 本文の「続き ▶」（widemath.js）。右の段は写しなので、ここでまとめて受ける。ページは送らない
+  listen(page, 'click', (event) => {
+    const more = event.target.closest('.more-btn');
+    if (!more) return;
+    if (!(closePanel() || closeNote())) pressMore(more); // 開いているものがあれば、本文を押したときと同じで閉じるだけ
+    root.focus({ preventScroll: true }); // 横のボタンやキーで、ページを送り続けられるように
+  });
+  listen(page, 'scroll', (event) => syncMore(event.target), { capture: true, passive: true }); // 指で動かしたとき
+
   function tap(start, x) {
     const target = start.target;
     if (target.closest('button, input, select, textarea, a[href]')) return;
@@ -781,7 +799,7 @@ function createReader({ title = '', versions, version, place = null, onPlace, on
   listen(page, 'wheel', (event) => {
     if (event.ctrlKey || !ready) return; // ctrl は拡大
     if (mode === 'scroll') {
-      // 本文の上はブラウザが動かす。下の場所や端の上で回したときは、本文に伝える
+      // 本文の上はブラウザが動かす。端の余白の上で回したときは、本文に伝える
       if (!view.contains(event.target)) view.scrollTop += event.deltaY * (event.deltaMode === 1 ? 24 : 1);
       return;
     }
@@ -823,6 +841,7 @@ function createReader({ title = '', versions, version, place = null, onPlace, on
   });
 
   // ------------------------------------------------------------ 大きさ・隠れる
+  listen(window, 'resize', fit);
   let size = '';
   const stageSize = () => `${stage.clientWidth}x${stage.clientHeight}`;
   let resizes = 0;

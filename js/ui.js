@@ -17,23 +17,22 @@ export function button(text, onClick, className = 'btn') {
 }
 
 // ------------------------------------------------------------------ 読む画面の部品（見た目は css/reader.css）
-//   gauge({ knob }) → { root, set(at), ticks(list) }：本全体の目盛り。at と list は 0〜1
+//   gauge() → { root, set(at), ticks(list) }：本全体の目盛り。at と list は 0〜1
 //   panel(ctx, title, className?) → { root, head, body }：全画面の小画面。右上の「閉じる」は ctx.close()
 //   hideCutLines(layer, panes, overlays)：上に重ねたもの（帯・小窓）の縁で半分になる行を、白い板で隠す。
 //     panes は pager.panes()（段ごとの { content, rect }）。2段のときは、板は重なる段の幅だけ
 
-export function gauge({ knob = false } = {}) {
-  const root = el('div', knob ? 'rd-gauge rd-knobbed' : 'rd-gauge');
+export function gauge() {
+  const root = el('div', 'rd-gauge rd-knobbed');
   const done = el('i', 'rd-done');
   const marks = el('span');
-  const here = knob ? el('i', 'rd-knob') : null;
-  root.append(el('i', 'rd-base'), done, marks);
-  if (here) root.append(here);
+  const here = el('i', 'rd-knob');
+  root.append(el('i', 'rd-base'), done, marks, here);
   return {
     root,
     set(at) {
       done.style.width = `${at * 100}%`;
-      if (here) here.style.left = `${at * 100}%`;
+      here.style.left = `${at * 100}%`;
     },
     ticks(list) {
       marks.replaceChildren(...list.map((t) => {
@@ -43,6 +42,23 @@ export function gauge({ knob = false } = {}) {
       }));
     },
   };
+}
+
+// 読む画面の上の余白の判断（数字は CSS の画素）。窓の高さが、画面の高さより帯1本分ほど低ければ、アプリは
+// 時刻の帯の下から始まっている（iPad のホーム画面のアプリは、そのときも上の安全な余白が0でないことがある）。
+// 画面の高さは向きに合わせて選ぶ（iOS の screen.width/height は、向きで入れ替わらない）。
+// 分割表示や小さな窓、値が分からないときは false（安全な余白を使い、時刻に重ねない側）
+const BAR_MIN = 16;
+const BAR_MAX = 100; // これより低い窓は「小さな窓」
+export function belowStatusBar({ screenWidth, screenHeight, innerWidth, innerHeight }) {
+  const short = Math.min(screenWidth, screenHeight);
+  const long = Math.max(screenWidth, screenHeight);
+  let full;
+  if (Math.abs(innerWidth - short) <= 1) full = long;
+  else if (Math.abs(innerWidth - long) <= 1) full = short;
+  else return false;
+  const gap = full - innerHeight;
+  return gap >= BAR_MIN && gap <= BAR_MAX;
 }
 
 export function panel(ctx, title, className = '') {
@@ -71,7 +87,7 @@ function screenLines(content, visible, edges) {
       if (node.localName === 'ruby') {
         const all = [node, ...node.querySelectorAll('rt')].map((e) => e.getBoundingClientRect()).filter((r) => r.height);
         if (all.length) rects.push(new DOMRect(all[0].left, Math.min(...all.map((r) => r.top)), all[0].width, Math.max(...all.map((r) => r.bottom)) - Math.min(...all.map((r) => r.top))));
-      } else if (['math', 'img', 'svg', 'tr', 'hr'].includes(node.localName)) rects.push(node.getBoundingClientRect());
+      } else if (['math', 'img', 'svg', 'tr', 'hr', 'button'].includes(node.localName)) rects.push(node.getBoundingClientRect());
       else for (const c of node.childNodes) visit(c);
     }
   };
