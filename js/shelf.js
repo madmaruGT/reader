@@ -78,7 +78,9 @@ export function createShelf({ root, store, device, relayUrl, sync, openReader, o
   for (const [value, text] of SORTS) sortBox.append(new Option(text, value));
   const deviceButton = button('この端末', () => showDevice(), 'btn sh-device');
   deviceButton.dataset.act = 'device';
-  header.append(el('h1', '', '本棚'), search, sortBox, deviceButton);
+  const refreshButton = button('更新', () => refresh(), 'btn sh-refresh');
+  refreshButton.dataset.act = 'refresh';
+  header.append(el('h1', '', '本棚'), search, sortBox, refreshButton, deviceButton);
   const tabs = el('nav', 'sh-tabs');
   const notices = el('div', 'sh-notices');
   notices.setAttribute('role', 'status');
@@ -291,6 +293,7 @@ export function createShelf({ root, store, device, relayUrl, sync, openReader, o
     if (!relay || life.signal.aborted) return Promise.resolve();
     syncing ??= (async () => {
       page.dataset.sync = 'busy';
+      refreshButton.disabled = true;
       let changed = false;
       try {
         const got = await relay.list();
@@ -311,6 +314,7 @@ export function createShelf({ root, store, device, relayUrl, sync, openReader, o
         page.dataset.sync = 'failed';
       } finally {
         syncing = null;
+        refreshButton.disabled = false;
       }
       if (life.signal.aborted) return;
       if (changed || !books.length) render();
