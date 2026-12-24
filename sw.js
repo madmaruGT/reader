@@ -7,7 +7,7 @@
 // ファイルを足した・消したら、下の一覧 FILES か LAZY を直す。
 // app/ の中身を変えたら、公開する前に「node tools/stamp_sw.mjs」を実行する（2つの番号が中身から計算した値に変わる。手では直さない）。
 // --check を付けると、一覧の漏れ・余計と番号の合っていないことを調べるだけになる。
-const VERSION = 'be22849682d7';
+const VERSION = '555d6cd31846';
 const LAZY_VERSION = '7d05430c506b';
 const FILES = [
   'index.html',
@@ -27,6 +27,7 @@ const FILES = [
   'icons/icon-maskable-512.png',
   'js/app.js',
   'js/bookmeta.js',
+  'js/covers.js',
   'js/epub.js',
   'js/fetcher.js',
   'js/find.js',

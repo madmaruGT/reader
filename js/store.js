@@ -3,6 +3,8 @@
 //   端末：getDevice() / setDevice({ key, deviceId, name }) / clearDevice()
 //   本  ：saveBook(file, bytes) / listBooks() / getBook(id) / deleteBook(id)
 //   情報：saveMeta(id, { title, creators, lang, cover }) / getMeta(id) / getCover(id) → Blob | null
+//   本棚の表紙（端末に無い本の分）：saveCover(名前, Blob | null) / coverKeys() → 名前の配列 / deleteCovers(名前の配列)
+//       名前は cloud:<本の印>（絵）か none:<本の印>（表紙の無い本。絵なし）。絵は getCover(名前) で読む。置き場は covers
 //   一覧：saveList({ shelves, files, at }) / getList()
 //   位置：savePlace(key, { place, frac, at, sent }) / getPlaces()（本を消しても残す）
 //   設定：getSetting(name) / setSetting(name, value)
@@ -184,8 +186,20 @@ export async function openStore() {
     },
     async getCover(id) {
       const image = await read('covers', id);
-      return image ? new Blob([image.data], { type: image.type }) : null;
+      return image?.data ? new Blob([image.data], { type: image.type }) : null;
     },
+
+    async saveCover(key, blob) {
+      const record = blob ? { id: key, data: await blob.arrayBuffer(), type: blob.type } : { id: key };
+      await write('covers', record);
+    },
+    async coverKeys() {
+      const keys = await run('covers', 'readonly', '読み出し', (tx) => tx.objectStore('covers').getAllKeys());
+      return keys.filter((key) => /^(cloud|none):/.test(key));
+    },
+    deleteCovers: (keys) => run('covers', 'readwrite', '削除', (tx) => {
+      for (const key of keys) tx.objectStore('covers').delete(key);
+    }),
 
     saveList: ({ shelves, files, at }) => write('list', { shelves, files, at }, 'last'),
     getList: async () => (await read('list', 'last')) ?? null,

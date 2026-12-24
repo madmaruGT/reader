@@ -1,5 +1,6 @@
 // 本の中から、本棚に出す情報を読む（ブラウザ用）。
 //   readMeta(bytes) → { title, creators, lang, cover: Blob | null }。本が壊れていれば、日本語の理由の Error
+//   coverImage(path, bytes) → 本の中の表紙を縮めた絵（JPEG の Blob）。絵として読めなければ null
 import { openEpub } from './epub.js';
 
 const WIDTH = 320;
@@ -60,14 +61,22 @@ async function shrink(blob) {
   }
 }
 
+export async function coverImage(path, bytes) {
+  try {
+    const type = TYPES[path.split('.').pop().toLowerCase()] ?? '';
+    return await shrink(new Blob([bytes], { type }));
+  } catch {
+    return null;
+  }
+}
+
 export async function readMeta(bytes) {
   const book = await openEpub(bytes);
   try {
     let cover = null;
     if (book.coverPath) {
       try {
-        const type = TYPES[book.coverPath.split('.').pop().toLowerCase()] ?? '';
-        cover = await shrink(new Blob([book.read(book.coverPath)], { type }));
+        cover = await coverImage(book.coverPath, book.read(book.coverPath));
       } catch { /* 表紙が読めなくても、本は読める */ }
     }
     return { title: book.title.replace(MARKS, ''), creators: book.creators, lang: book.lang, cover };

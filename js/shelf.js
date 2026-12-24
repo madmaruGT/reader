@@ -3,12 +3,15 @@
 //       sync：読んだ位置の送り受け（sync.js）。読んだ位置の書き込みも、これを通す
 //   読む画面の handle に offer({ place, frac, name }) があれば、ほかの端末で後から読んだ位置を知らせる（移るかは読む人が決める）
 // 電子ペーパーで余計に書き換えないように、変わった本の枠だけを作り直す。
+// 端末に無い本の表紙は、本の一部だけを裏で読んで保存する（gather）。読書中・受け取り中は休み、失敗しても何も言わない。
+// 様子は page.dataset.covers（busy：読んでいる／done：残りなし／rest：休み）。
 import { Relay } from './relay.js';
 import { createFetcher } from './fetcher.js';
-import { readMeta } from './bookmeta.js';
+import { readMeta, coverImage } from './bookmeta.js';
+import { readCover } from './covers.js';
 import { usage } from './store.js';
 import { isOnline } from './pwa.js';
-import { buildShelf, sortBooks, searchBooks, shelvesOf } from './library.js';
+import { buildShelf, sortBooks, searchBooks, shelvesOf, coverMarkOf, coverToFetch } from './library.js';
 import { samePlace } from './sync.js';
 import { el, button } from './ui.js';
 
@@ -22,6 +25,8 @@ const SILENT = '本棚から返事がありません。少し待ってから、�
 const REVOKED = 'この端末の登録が取り消されています。もう一度登録してください。';
 const UNSTABLE = new Set(['network', 'timeout', 'bad_response']);
 const SEND_EVERY = 120000; // 読んでいる間に位置を送る間隔
+const COVER_JOBS = 4; // 同時に表紙を読む冊数
+const GONE = new Set(['not_found', 'out_of_shelf', 'sha_mismatch']); // その本だけ飛ばす失敗
 
 const size = (bytes) => (bytes < 1e6 ? `${Math.max(1, Math.round(bytes / 1e3))}KB` : `${(bytes / 1e6).toFixed(1)}MB`);
 const total = (versions) => versions.reduce((sum, v) => sum + v.size, 0);
@@ -61,6 +66,18 @@ export function createShelf({ root, store, device, relayUrl, sync, openReader, o
   const cards = new Map(); // key → { sig, node }
   const covers = new Map(); // 表紙の目印 → blob の住所
   const tried = new Set(); // 本の中の情報を読もうとした本
+  const kept = new Set(); // 端末に保存した本棚の表紙の名前（cloud:… none:…）
+  const jobs = new Map(); // 読んでいる表紙：本の印 → 中止の道具
+  const skipped = new Set(); // この起動では飛ばす本の印
+  let listed = false; // この起動で一覧を受け取った
+  let resting = false; // 表紙の受け取りに失敗して、休んでいる
+  let unsaved = false; // 端末に保存できないので、表紙はあきらめる
+  let receiving = 0; // 受け取り中の数
+  // 保存してある表紙の名前は、最初に1回だけ読む
+  const coversRead = store.coverKeys().then(
+    (keys) => keys.forEach((key) => kept.add(key)),
+    () => { unsaved = true; },
+  );
 
   // ------------------------------------------------------------ 画面の骨組み
   const page = el('main', 'sh-shelf');
@@ -98,7 +115,11 @@ export function createShelf({ root, store, device, relayUrl, sync, openReader, o
     list = kept;
     saved = records;
     places = new Map(marks.map((p) => [p.key, p]));
-    books = buildShelf({ files: list?.files, saved, places: sync.latest() });
+    arrange();
+  }
+
+  function arrange() {
+    books = buildShelf({ files: list?.files, saved, places: sync.latest(), covers: kept });
   }
 
   // ------------------------------------------------------------ 本の枠
@@ -118,8 +139,51 @@ export function createShelf({ root, store, device, relayUrl, sync, openReader, o
 
   function coverMark(book) {
     if (!book.cover) return '';
+    if (book.coverId.startsWith('cloud:')) return book.coverId; // 名前に中身の印が入っている
     const record = saved.find((r) => r.id === book.coverId);
     return `${book.coverId}:${record?.sha256 ?? ''}`;
+  }
+
+  async function coverUrl(id, mark) {
+    if (!covers.has(mark)) {
+      const blob = await store.getCover(id);
+      if (!blob) return null;
+      if (!covers.has(mark)) covers.set(mark, URL.createObjectURL(blob));
+    }
+    return covers.get(mark);
+  }
+
+  // 枠の中に表紙を入れる。swap は、出ている枠の絵だけを替えるとき（絵の準備ができるまで、前のまま）
+  function draw(frame, book, ver, mark, swap) {
+    frame.dataset.mark = mark;
+    const current = () => frame.dataset.mark === mark;
+    const bare = () => {
+      frame.className = `sh-cover sh-bare ${ver || 'none'}`;
+      frame.replaceChildren(el('span', 'sh-cover-title', book.title));
+    };
+    if (!mark) return bare();
+    const image = el('img');
+    image.alt = '';
+    const show = () => {
+      frame.className = 'sh-cover';
+      frame.replaceChildren(image);
+    };
+    const ready = covers.get(mark);
+    if (!swap) {
+      show();
+      if (ready) {
+        image.src = ready;
+        return;
+      }
+    }
+    coverUrl(book.coverId, mark).then(async (url) => {
+      if (!current()) return;
+      if (!url) return bare();
+      image.src = url;
+      if (!swap) return;
+      await image.decode();
+      if (current()) show();
+    }).catch(() => { if (current()) bare(); });
   }
 
   function card(book) {
@@ -127,34 +191,23 @@ export function createShelf({ root, store, device, relayUrl, sync, openReader, o
     const state = stateText(book);
     const percent = book.frac === null ? '' : `${Math.round(book.frac * 100)}%`;
     const ver = preferred(book).ver;
-    const sig = JSON.stringify([book.title, book.creators, mark, state, percent, ver, book.versions.map((v) => v.ver)]);
+    const sig = JSON.stringify([book.title, book.creators, state, percent, ver, book.versions.map((v) => v.ver)]);
     const old = cards.get(book.key);
-    if (old?.sig === sig) return old.node;
+    // 表紙だけが変わったときは、枠を作り直さない（押している最中に替わらないように）
+    if (old?.sig === sig) {
+      if (old.mark !== mark) {
+        old.mark = mark;
+        draw(old.node.querySelector('.sh-cover'), book, ver, mark, true);
+      }
+      return old.node;
+    }
 
     const node = el('article', 'sh-card');
     node.dataset.key = book.key;
     const openButton = button('', () => open(book.key), 'sh-open');
     openButton.dataset.act = 'open';
     const cover = el('span', 'sh-cover');
-    const bare = () => {
-      const inner = el('span', 'sh-cover-title', book.title);
-      cover.classList.add('sh-bare', ver || 'none');
-      cover.replaceChildren(inner);
-    };
-    if (mark) {
-      const image = el('img');
-      image.alt = '';
-      cover.append(image);
-      const url = covers.get(mark);
-      if (url) image.src = url;
-      else {
-        store.getCover(book.coverId).then((blob) => {
-          if (!blob) return bare();
-          if (!covers.has(mark)) covers.set(mark, URL.createObjectURL(blob));
-          image.src = covers.get(mark);
-        }).catch(bare);
-      }
-    } else bare();
+    draw(cover, book, ver, mark, false);
     openButton.append(cover, el('span', 'sh-title', book.title), el('span', 'sh-by', book.creators.join('、')));
 
     const foot = el('div', 'sh-foot');
@@ -169,7 +222,7 @@ export function createShelf({ root, store, device, relayUrl, sync, openReader, o
     more.setAttribute('aria-label', `「${book.title}」の操作`);
     foot.append(info, more);
     node.append(openButton, foot);
-    cards.set(book.key, { sig, node });
+    cards.set(book.key, { sig, mark, node });
     return node;
   }
 
@@ -246,6 +299,7 @@ export function createShelf({ root, store, device, relayUrl, sync, openReader, o
     if (empty.textContent !== text) empty.textContent = text;
     renderNotices();
     backfill();
+    gather();
   }
 
   function renderNotices() {
@@ -288,6 +342,91 @@ export function createShelf({ root, store, device, relayUrl, sync, openReader, o
     }
   }
 
+  // ------------------------------------------------------------ 端末に無い本の表紙
+  const canGather = () => !!relay && listed && !revoked && !offline && !resting && !unsaved && !reading && !opening
+    && !receiving && navigator.onLine !== false && document.visibilityState !== 'hidden' && !life.signal.aborted;
+
+  // 次に読む本：画面に見えている本 → いまの並び → 残りの本
+  function nextCover() {
+    const onScreen = visible.filter((book, i) => {
+      const box = grid.children[i]?.getBoundingClientRect();
+      return box && box.bottom > 0 && box.top < innerHeight;
+    });
+    for (const book of [...onScreen, ...visible, ...books]) {
+      const file = coverToFetch(book, list.files, kept);
+      if (!file) continue;
+      const mark = coverMarkOf(file);
+      if (!jobs.has(mark) && !skipped.has(mark)) return { file, mark };
+    }
+    return null;
+  }
+
+  function gather() {
+    while (canGather() && jobs.size < COVER_JOBS) {
+      const next = nextCover();
+      if (!next) break;
+      const stop = new AbortController();
+      jobs.set(next.mark, stop);
+      fetchCover(next.file, next.mark, stop.signal);
+    }
+    page.dataset.covers = jobs.size ? 'busy' : canGather() ? 'done' : 'rest';
+  }
+
+  // 読んでいる分を中止する（失敗には数えない）
+  function pause() {
+    for (const stop of jobs.values()) stop.abort();
+  }
+
+  async function fetchCover(file, mark, signal) {
+    try {
+      const found = await readCover(relay, file, { signal });
+      const image = found && await coverImage(found.path, found.bytes);
+      if (life.signal.aborted) return;
+      if (found && !image) {
+        skipped.add(mark);
+        return;
+      }
+      const name = `${image ? 'cloud' : 'none'}:${mark}`;
+      try {
+        await store.saveCover(name, image);
+      } catch (e) {
+        unsaved = true;
+        pause();
+        console.warn(e);
+        return;
+      }
+      kept.add(name);
+      if (!image || life.signal.aborted) return;
+      arrange();
+      if (!reading) render(); // 読んでいる間は覚えるだけ（閉じたときに描く）
+    } catch (e) {
+      if (e.code === 'aborted' || life.signal.aborted) return;
+      if (GONE.has(e.code)) {
+        skipped.add(mark);
+        return;
+      }
+      resting = true;
+      pause();
+      if (e.code === 'unauthorized') {
+        fault(e);
+        renderNotices();
+      } else console.warn(e);
+    } finally {
+      jobs.delete(mark);
+      gather();
+    }
+  }
+
+  // 本棚から無くなった本・中身が変わった本の表紙を消す
+  function prune(files) {
+    if (!files.length) return;
+    const marks = new Set(files.map(coverMarkOf));
+    const stale = [...kept].filter((name) => !marks.has(name.slice(name.indexOf(':') + 1)));
+    if (!stale.length) return;
+    for (const name of stale) kept.delete(name);
+    store.deleteCovers(stale).catch(() => {});
+  }
+
   // ------------------------------------------------------------ 新しい一覧
   function refresh() {
     if (!relay || life.signal.aborted) return Promise.resolve();
@@ -302,12 +441,16 @@ export function createShelf({ root, store, device, relayUrl, sync, openReader, o
         revoked = false;
         listError = '';
         synced = Date.now();
+        await coversRead;
+        prune(got.files);
         const same = (l) => JSON.stringify([[...l.shelves].sort(), [...l.files].sort((a, b) => (a.id < b.id ? -1 : 1))]);
         if (!list || same(list) !== same(got)) {
           await store.saveList({ shelves: got.shelves, files: got.files, at: Date.now() });
           await reload();
           changed = true;
         }
+        listed = true;
+        resting = false;
         page.dataset.sync = 'done';
       } catch (e) {
         fault(e);
@@ -318,7 +461,10 @@ export function createShelf({ root, store, device, relayUrl, sync, openReader, o
       }
       if (life.signal.aborted) return;
       if (changed || !books.length) render();
-      else renderNotices();
+      else {
+        renderNotices();
+        gather();
+      }
     })();
     return syncing;
   }
@@ -624,6 +770,8 @@ export function createShelf({ root, store, device, relayUrl, sync, openReader, o
   }
 
   async function receive(key, versions) {
+    receiving++;
+    pause(); // 本の受け取りを先にする
     const stop = new AbortController();
     const box = showPanel('受け取り', { onClose: () => stop.abort() });
     const progress = el('p', 'sh-progress');
@@ -670,6 +818,8 @@ export function createShelf({ root, store, device, relayUrl, sync, openReader, o
       return false;
     } finally {
       wake?.release().catch(() => {});
+      receiving--;
+      gather();
     }
   }
 
@@ -680,6 +830,7 @@ export function createShelf({ root, store, device, relayUrl, sync, openReader, o
     let book = books.find((b) => b.key === key);
     if (!book) return;
     opening = true;
+    pause();
     try {
       message = '';
       const away = offline || revoked || navigator.onLine === false;
@@ -693,6 +844,7 @@ export function createShelf({ root, store, device, relayUrl, sync, openReader, o
       await read(book, v.ver);
     } finally {
       opening = false;
+      gather();
     }
   }
 
@@ -725,6 +877,7 @@ export function createShelf({ root, store, device, relayUrl, sync, openReader, o
     const before = sync.mine(book.key)?.place ?? null;
     const session = { key: book.key, ver, seen: before, offered: '', handle: null, closed: false, timer: 0 };
     reading = session;
+    pause();
     syncHistory(); // 小窓から開いたときは、足してある1つをそのまま使う
     // 本棚はそのまま残す（戻ったときに同じ位置）。下で動かないようにするだけ
     page.inert = true;
@@ -830,13 +983,17 @@ export function createShelf({ root, store, device, relayUrl, sync, openReader, o
     offline = true;
     silent = false;
     renderNotices();
+    pause();
   });
   listen(document, 'visibilitychange', () => {
     // 隠れるとき：読む画面が場所を知らせた後で送る（聞き役の順は、こちらが先）
     if (document.visibilityState === 'hidden') {
+      pause();
       setTimeout(() => written.then(send), 0);
       return;
     }
+    resting = false;
+    gather();
     if (!reading && Date.now() - synced > 60000) refresh();
     exchange();
   });
@@ -867,6 +1024,7 @@ export function createShelf({ root, store, device, relayUrl, sync, openReader, o
       if (SORTS.some(([value]) => value === s)) sorting = s;
       if (typeof t === 'string') tab = t;
       sortBox.value = sorting;
+      await coversRead;
       await reload();
     } catch (e) {
       message = e.message;
@@ -880,6 +1038,7 @@ export function createShelf({ root, store, device, relayUrl, sync, openReader, o
     ready: init(),
     destroy() {
       life.abort();
+      pause();
       clearInterval(reading?.timer);
       closePanel();
       if (history.state?.shelfLayer) history.back();

@@ -1,6 +1,7 @@
 // EPUB を開く部品。
 //   openEpub(bytes) → Book { title, creators, lang, identifier, spine, toc, coverPath, fontFaces,
 //                            navPath, read(path), url(path), sizes, section(i), close() }
+//   opfPathOf(container.xml の文字) → 本の情報（OPF）の場所か null ／ coverPathOf(OPF の文字, その場所) → 表紙の場所か null
 // 題名や目次を読むところは画面がなくても動く（自前の小さな XML 読み取り）。section() と埋め込みフォントはブラウザだけ。
 import { unzipSync } from '../vendor/fflate/fflate.js';
 
@@ -116,15 +117,10 @@ function openZip(bytes) {
 }
 
 // ------------------------------------------------------------------ 本の情報
-function readPackage(zip) {
-  if (!zip.has('META-INF/container.xml')) throw new Error(NOT_EPUB);
-  const xml = (p) => parseXml(decodeText(zip.read(p)));
-  const opfPath = find(xml('META-INF/container.xml'), 'rootfile')[0]?.attrs['full-path'];
-  if (!opfPath || !zip.has(opfPath)) throw new Error('この EPUB には本の情報のファイルがありません。壊れているか、EPUB の作り方が正しくありません。');
-  const opf = xml(opfPath);
-  const metadata = find(opf, 'metadata')[0] ?? opf;
-  const metaText = (name) => find(metadata, name).map((e) => squash(textOf(e))).filter(Boolean);
+const rootfileOf = (container) => find(container, 'rootfile')[0]?.attrs['full-path'];
+const metadataOf = (opf) => find(opf, 'metadata')[0] ?? opf;
 
+function manifestOf(opf, opfPath) {
   const manifest = new Map();
   for (const item of find(find(opf, 'manifest')[0] ?? opf, 'item')) {
     if (!item.attrs.href) continue;
@@ -134,6 +130,32 @@ function readPackage(zip) {
       properties: (item.attrs.properties ?? '').split(/\s+/),
     });
   }
+  return manifest;
+}
+
+// 表紙の項目（本の中にあるかは、呼ぶ側で確かめる）
+function coverItem(opf, manifest) {
+  const coverId = find(metadataOf(opf), 'meta').find((m) => m.attrs.name === 'cover')?.attrs.content;
+  return [...manifest.values()].find((i) => i.properties.includes('cover-image')) ?? manifest.get(coverId);
+}
+
+export const opfPathOf = (containerText) => rootfileOf(parseXml(containerText)) ?? null;
+
+export function coverPathOf(opfText, opfPath) {
+  const opf = parseXml(opfText);
+  return coverItem(opf, manifestOf(opf, opfPath))?.path ?? null;
+}
+
+function readPackage(zip) {
+  if (!zip.has('META-INF/container.xml')) throw new Error(NOT_EPUB);
+  const xml = (p) => parseXml(decodeText(zip.read(p)));
+  const opfPath = rootfileOf(xml('META-INF/container.xml'));
+  if (!opfPath || !zip.has(opfPath)) throw new Error('この EPUB には本の情報のファイルがありません。壊れているか、EPUB の作り方が正しくありません。');
+  const opf = xml(opfPath);
+  const metadata = metadataOf(opf);
+  const metaText = (name) => find(metadata, name).map((e) => squash(textOf(e))).filter(Boolean);
+
+  const manifest = manifestOf(opf, opfPath);
   const spineEl = find(opf, 'spine')[0];
   const spine = spineEl
     ? find(spineEl, 'itemref').map((r) => manifest.get(r.attrs.idref)).filter((i) => i && zip.has(i.path)).map((i) => ({ path: i.path }))
@@ -145,8 +167,7 @@ function readPackage(zip) {
   const identifier = identifiers.find((e) => e.attrs.id === uid) ?? identifiers[0];
 
   const items = [...manifest.values()];
-  const coverId = find(metadata, 'meta').find((m) => m.attrs.name === 'cover')?.attrs.content;
-  const cover = items.find((i) => i.properties.includes('cover-image')) ?? manifest.get(coverId);
+  const cover = coverItem(opf, manifest);
 
   const nav = items.find((i) => i.properties.includes('nav') && zip.has(i.path));
   let toc = nav ? readNav(nav.path, xml(nav.path)) : [];

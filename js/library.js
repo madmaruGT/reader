@@ -1,13 +1,16 @@
 // 本棚に並べる形を作る部品（計算だけ。画面も通信も持たない）。
 //   splitName(name) → { stem, ver }
-//   buildShelf({ files, saved, places }) → [book]
+//   buildShelf({ files, saved, places, covers }) → [book]
 //       files：中継の一覧（一覧が無いときは []）、saved：store.listBooks()、places：store.getPlaces()
+//       covers：store.coverKeys() の Set（省けば空）
 //   book = { key, shelf, title, creators, year, cover, coverId, added, readAt, frac, names,
 //            versions: [{ ver, id, size, sha256, state, savedId? }] }
 //       cover が true のとき、絵は store.getCover(coverId)。names はファイル名（検索用）。
 //       savedId は、本棚で番号が変わった本の、端末に残っている古い分の番号（中身はこちらの番号で読む）。
 //   sortBooks(books, by) / searchBooks(books, words) / shelvesOf(books)
 //   sameContent(record, file)   端末の本が、本棚のものと同じ中身か
+//   coverMarkOf(file) → 本棚の本の印（中身が変われば変わる）。表紙の保存の名前に使う
+//   coverToFetch(book, files, covers) → 表紙を読みに行くファイル。要らなければ null
 
 const VERSIONS = ['ja', 'enja', 'en', ''];
 const SHELVES = ['論文', '書籍', '会社', 'その他'];
@@ -23,6 +26,17 @@ export function splitName(name) {
 export function sameContent(record, file) {
   if (file.sha256) return String(record.sha256).toLowerCase() === file.sha256.toLowerCase();
   return record.size === file.size && (!record.modified || !file.modified || record.modified === file.modified);
+}
+
+export const coverMarkOf = (file) => `${file.id}:${file.sha256 || `${file.size}@${file.modified}`}`;
+
+// 端末に1冊も無い作品で、先頭の版の表紙をまだ調べていないときだけ、そのファイル
+export function coverToFetch(book, files, covers) {
+  if (!book.versions.every((v) => v.state === 'cloud')) return null;
+  const file = files.find((f) => f.id === book.versions[0].id);
+  if (!file) return null;
+  const mark = coverMarkOf(file);
+  return covers.has(`cloud:${mark}`) || covers.has(`none:${mark}`) ? null : file;
 }
 
 // 長すぎる名前を切る（2文字で1字を表す所の真ん中では切らない）
@@ -73,7 +87,7 @@ function version(ver, entries, listed) {
   return { shown, file, record: record ?? null, name: file.name };
 }
 
-function makeBook({ shelf, versions: groups }, listed) {
+function makeBook({ shelf, versions: groups }, listed, covers) {
   const found = VERSIONS.filter((v) => groups.has(v)).map((v) => version(v, groups.get(v), listed));
   // 送る側が付けた情報（一覧。本棚に無い本は、保存したときの控え）と、本の中から読んだ情報
   const sent = found.map((v) => (v.file ? v.file.meta : v.record.meta)).filter(Boolean);
@@ -81,7 +95,9 @@ function makeBook({ shelf, versions: groups }, listed) {
   const first = (list, pick) => list.map(pick).find((x) => x?.length);
   const modified = found.map((v) => time(v.file ? v.file.modified : v.record.modified)).filter((t) => t !== null);
   const savedAt = found.map((v) => v.record?.savedAt).filter((t) => t !== undefined);
-  const coverId = found.find((v) => v.record?.info?.cover)?.record.id ?? null;
+  // 表紙：端末の本の中の絵、無ければ本棚から読んで保存した絵
+  const fromShelf = () => found.map((v) => v.file && `cloud:${coverMarkOf(v.file)}`).find((name) => covers.has(name));
+  const coverId = found.find((v) => v.record?.info?.cover)?.record.id ?? fromShelf() ?? null;
   return {
     shelf,
     title: first(sent, (m) => text(m.title)) ?? first(inside, (m) => text(m.title)) ?? splitName(found[0].name).stem.replace(/_/g, ' '),
@@ -95,7 +111,7 @@ function makeBook({ shelf, versions: groups }, listed) {
   };
 }
 
-export function buildShelf({ files, saved = [], places = [] } = {}) {
+export function buildShelf({ files, saved = [], places = [], covers = new Set() } = {}) {
   const onShelf = files ?? [];
   const listed = onShelf.length > 0; // 一覧が無いときは「本棚から消えた」とは言えない
   const records = new Map(saved.map((r) => [r.id, r]));
@@ -133,7 +149,7 @@ export function buildShelf({ files, saved = [], places = [] } = {}) {
       }
       used.add(key);
       const place = at.get(key);
-      return { key, ...makeBook(group, listed), readAt: place?.at ?? null, frac: place?.frac ?? null };
+      return { key, ...makeBook(group, listed, covers), readAt: place?.at ?? null, frac: place?.frac ?? null };
     });
 }
 

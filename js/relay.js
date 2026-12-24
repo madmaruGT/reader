@@ -15,6 +15,7 @@ const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const toHex = (buf) => Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('');
 const sha256Hex = async (bytes) => toHex(await crypto.subtle.digest('SHA-256', bytes));
 const aborted = () => new RelayError('aborted', '中止しました。');
+const changed = () => new RelayError('sha_mismatch', '受け取った中身が本棚のものと一致しません。本が更新された可能性があります。一覧を読み直してください。');
 
 function newSecret() {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
@@ -114,13 +115,21 @@ export class Relay {
     return { shelves, files };
   }
 
+  // 本の一部（offset から length バイト。length は 4MB まで）
+  async part(file, offset, length, { signal } = {}) {
+    const res = await this.call('get', { id: file.id, offset, length }, { signal });
+    if (res.total !== file.size) throw changed();
+    const part = fromBase64(res.data);
+    if (part.length !== length) throw new RelayError('bad_response', '本の一部が欠けて届きました。もう一度試してください。');
+    return part;
+  }
+
   async download(file, { onProgress, concurrency = 6, chunkBytes = 2 * 1024 * 1024, signal } = {}) {
     const started = Date.now();
     const size = file.size;
     const step = Math.min(Math.max(1, Math.floor(chunkBytes)), MAX_CHUNK);
     const chunks = Math.ceil(size / step);
     const bytes = new Uint8Array(size);
-    const changed = () => new RelayError('sha_mismatch', '受け取った中身が本棚のものと一致しません。本が更新された可能性があります。一覧を読み直してください。');
 
     const stop = new AbortController();
     const onAbort = () => stop.abort();
@@ -135,11 +144,7 @@ export class Relay {
         const offset = next++ * step;
         const length = Math.min(step, size - offset);
         try {
-          const res = await this.call('get', { id: file.id, offset, length }, { signal: stop.signal });
-          if (res.total !== size) throw changed();
-          const part = fromBase64(res.data);
-          if (part.length !== length) throw new RelayError('bad_response', '本の一部が欠けて届きました。もう一度試してください。');
-          bytes.set(part, offset);
+          bytes.set(await this.part(file, offset, length, { signal: stop.signal }), offset);
           received += length;
           onProgress?.(received, size);
         } catch (e) {
