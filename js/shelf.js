@@ -17,7 +17,7 @@ import { el, button } from './ui.js';
 
 const LABEL = { ja: '日本語', enja: '英語＋訳', en: '英語', '': 'そのまま' };
 const ORDER = ['ja', 'enja', 'en', ''];
-const SORTS = [['read', '最近読んだ順'], ['added', '新しい順'], ['title', '題名の順']];
+const SORTS = [['recent', '最近の順'], ['added', '新しい順'], ['title', '題名の順']];
 const OFFLINE = '通信がありません。この端末に保存した本は読めます。';
 const OFFLINE_BOOK = '通信がありません。この本はまだ端末に保存していないので、つながる所で開いてください。';
 // 端末の通信は生きているのに、中継が返事をしないとき
@@ -50,7 +50,7 @@ export function createShelf({ root, store, device, relayUrl, sync, openReader, o
   let revoked = false;
   let listError = '';
   let message = '';
-  let sorting = 'read';
+  let sorting = 'recent';
   let tab = 'all';
   let query = '';
   let visible = [];
@@ -159,7 +159,7 @@ export function createShelf({ root, store, device, relayUrl, sync, openReader, o
     const current = () => frame.dataset.mark === mark;
     const bare = () => {
       frame.className = `sh-cover sh-bare ${ver || 'none'}`;
-      frame.replaceChildren(el('span', 'sh-cover-title', book.title));
+      frame.replaceChildren();
     };
     if (!mark) return bare();
     const image = el('img');
@@ -208,20 +208,19 @@ export function createShelf({ root, store, device, relayUrl, sync, openReader, o
     openButton.dataset.act = 'open';
     const cover = el('span', 'sh-cover');
     draw(cover, book, ver, mark, false);
-    openButton.append(cover, el('span', 'sh-title', book.title), el('span', 'sh-by', book.creators.join('、')));
-
-    const foot = el('div', 'sh-foot');
-    const info = el('div', 'sh-info');
-    const badges = el('div', 'sh-badges');
+    const info = el('span', 'sh-info');
+    const badges = el('span', 'sh-badges');
     for (const v of book.versions) if (v.ver) badges.append(el('span', `sh-badge ${v.ver}`, LABEL[v.ver]));
     const line = el('span', 'sh-state', state);
     line.dataset.role = 'state';
     info.append(badges, el('span', 'sh-percent', percent && `読んだ ${percent}`), line);
+    const words = el('span', 'sh-text');
+    words.append(el('span', 'sh-title', book.title), el('span', 'sh-by', book.creators.join('、')), info);
+    openButton.append(cover, words);
     const more = button('⋯', () => showMenu(book.key), 'btn sh-more');
     more.dataset.act = 'more';
     more.setAttribute('aria-label', `「${book.title}」の操作`);
-    foot.append(info, more);
-    node.append(openButton, foot);
+    node.append(openButton, more);
     cards.set(book.key, { sig, mark, node });
     return node;
   }

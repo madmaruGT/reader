@@ -155,13 +155,12 @@ export function buildShelf({ files, saved = [], places = [], covers = new Set() 
 
 const byTitle = (a, b) => japanese.compare(a.title, b.title) || japanese.compare(a.key, b.key);
 const byAdded = (a, b) => b.added - a.added || byTitle(a, b);
-const byRead = (a, b) => {
-  if (a.readAt === null || b.readAt === null) return Number(a.readAt === null) - Number(b.readAt === null) || byAdded(a, b);
-  return b.readAt - a.readAt || byAdded(a, b);
-};
+// 送った日時と、最後に読んだ日時の、新しいほうで並べる
+const recentAt = (book) => Math.max(book.readAt ?? 0, book.added);
+const byRecent = (a, b) => recentAt(b) - recentAt(a) || byAdded(a, b);
 
 export function sortBooks(books, by) {
-  return [...books].sort({ added: byAdded, title: byTitle }[by] ?? byRead);
+  return [...books].sort({ added: byAdded, title: byTitle }[by] ?? byRecent);
 }
 
 const plain = (value) => String(value).normalize('NFKC').toLowerCase();
